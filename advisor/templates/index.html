@@ -104,7 +104,7 @@
 <div class="card scroll"><table>
 <tr><th>Source</th><th>Status</th><th>Data as of</th><th class="n">Players matched</th></tr>
 {% for s in consensus.used %}
-<tr><td>{{ s.name }}</td><td><span class="pill good">in the average</span></td><td>{{ s.as_of }}</td><td class="n">{{ s.players | length }}</td></tr>
+<tr><td>{{ s.name }}{% if s.via %} <span class="muted small">via {{ s.via }}</span>{% endif %}</td><td><span class="pill good">{{ source_shares.get(s.name, 0) }}% of the blend</span></td><td>{{ s.as_of }}</td><td class="n">{{ s.players | length }}</td></tr>
 {% endfor %}
 {% for name, reason in consensus.dropped %}
 <tr><td>{{ name }}</td><td><span class="pill bad">left out: {{ reason }}</span></td><td></td><td></td></tr>

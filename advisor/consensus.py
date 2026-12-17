@@ -3,9 +3,12 @@
 Sources use different scales (KTC tops out near 9,999, FantasyCalc above
 11,000) and different curve shapes. To keep any one source from counting for
 more, each source is reduced to ranks, and every rank is read off one shared
-reference curve: the average of all sources' curves, each scaled to a top
-value of 10,000. A player's consensus value is the plain average of their
-per-source values.
+reference curve: the weighted average of all sources' curves, each scaled to
+a top value of 10,000. A player's consensus value is the weighted average of
+their per-source values, with each source's weight from
+config.SOURCE_WEIGHTS (how reliable and how widely used it is). When a source
+has no value for a player or pick, the others' weights are scaled up to fill
+its share.
 """
 
 from bisect import bisect_left
@@ -44,13 +47,17 @@ class Consensus:
         return self.picks[(years[-1], rnd, tier)].consensus if years else 0.0
 
 
+def weight(name):
+    return config.SOURCE_WEIGHTS.get(name, config.SOURCE_WEIGHT_OTHER)
+
+
 def reference_curve(sources):
-    scaled = [[v * SCALE / s.curve[0] for v in s.curve] for s in sources if s.curve]
-    length = max(len(c) for c in scaled)
+    scaled = [([v * SCALE / s.curve[0] for v in s.curve], weight(s.name)) for s in sources if s.curve]
+    length = max(len(c) for c, _ in scaled)
     ref = []
     for i in range(length):
-        at = [c[i] for c in scaled if i < len(c)]
-        ref.append(sum(at) / len(at))
+        at = [(c[i], w) for c, w in scaled if i < len(c)]
+        ref.append(sum(v * w for v, w in at) / sum(w for _, w in at))
     return ref
 
 
@@ -121,5 +128,12 @@ def build(results, failures=(), today=None):
 
 def _value(vals):
     nums = list(vals.values())
-    return Value(sum(nums) / len(nums), vals, _disagree(nums))
+    total = sum(weight(n) for n in vals)
+    return Value(sum(v * weight(n) for n, v in vals.items()) / total, vals, _disagree(nums))
+
+
+def shares(used):
+    """Each used source's share of the blend, in percent, as (name, share)."""
+    total = sum(weight(s.name) for s in used)
+    return [(s.name, round(100 * weight(s.name) / total)) for s in used]
 
