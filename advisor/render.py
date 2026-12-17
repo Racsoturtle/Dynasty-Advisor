@@ -6,13 +6,14 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import config, consensus, trades
+from . import config, consensus, picks, trades
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 PAGES = (
     ("index.html", "Home"),
     ("lineup.html", "Lineup"),
     ("trades.html", "Trades"),
+    ("picks.html", "1st picks"),
     ("checker.html", "Trade checker"),
     ("log.html", "Trade log"),
     ("waivers.html", "Waivers"),
@@ -107,7 +108,8 @@ def write_site(report, out_dir):
                sources=[s.name for s in report["consensus"].used], player=player, cfg=config,
                source_shares=dict(consensus.shares(report["consensus"].used)),
                values_at=et(report.get("values_updated")),
-               log_by_key={r.key: r for r in report.get("log_rows") or []})
+               log_by_key={r.key: r for r in report.get("log_rows") or []},
+               picks_chart=picks.chart(report["picks_page"].trend) if report.get("picks_page") else None)
     for filename, title in PAGES:
         html = env.get_template(filename).render(ctx, page=filename, title=title)
         (out / filename).write_text(html)

@@ -14,7 +14,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import (config, consensus, github, history, lineup, odds, projections, render, sleeper, summary, teams,
+from . import (config, consensus, github, history, lineup, odds, picks, projections, render, sleeper, summary, teams,
                tradelog, trades, waivers)
 from . import bundle, values
 from .sources import dynastydaddy, dynastyprocess, fantasycalc, ktc, rosteraudit
@@ -213,6 +213,7 @@ def analyze(raw, today=None, profile=None):
     report["trades_left_out"] = history.left_out(raw.get("league_trades") or [])
     premium = history.measure(raw.get("league_trades") or [], report["trade_prices"], data.players)
     report["pick_premium"] = premium
+    report["picks_page"] = picks.build(raw.get("league_trades") or [], premium, league_teams, me, cons, data.players)
     denied = raw.get("denied")
     if denied is None:
         denied = {k: e.get("issue") for k, e in ((raw.get("trade_log") or {}).get("ideas") or {}).items()

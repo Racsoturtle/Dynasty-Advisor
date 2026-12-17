@@ -617,6 +617,8 @@ def test_bundle_writes_the_engine_files(report, tmp_path):
 def test_trades_that_cant_measure_the_price_are_listed_with_a_reason(report, tmp_path):
     left = report["trades_left_out"]
     assert len(left) == 1 and "both ways" in left[0][2] and left[0][1] == ["Team 1", "Team 8"]
+    render.write_site(report, tmp_path)
+    assert "Not counted:" in (tmp_path / "picks.html").read_text()
 
 
 def test_refresh_counts_a_first_round_trade_made_since_the_morning():
@@ -727,7 +729,7 @@ def test_trades_page_is_one_ranked_list(report, tmp_path):
     for i in report["trade_ideas"]:
         assert i.partner.team_name in page and trades.KINDS[i.kind] in page
     assert "Values as of" in page or report["values_updated"] is None
-    assert "picks.html" not in page  # that page isn't built yet
+    assert '<a href="picks.html">1st picks</a> page' in page  # links to the 1st picks page
     footer = (tmp_path / "index.html").read_text()
     assert "weighted blend of" in footer and "RosterAudit.com" in footer
 
@@ -781,6 +783,41 @@ def test_a_profile_missing_from_the_league_is_skipped(tmp_path, monkeypatch):
     main.main()
     assert (tmp_path / "site" / "oscar" / "index.html").exists() and not (tmp_path / "site" / "jawsh").exists()
     assert "Team not found" in (tmp_path / "site" / "index.html").read_text()
+
+
+def test_picks_page_tracks_the_league_price(report, tmp_path):
+    from advisor import picks
+    pg = report["picks_page"]
+    pp = report["pick_premium"]
+    # Every trade that moved a 1st is listed, priced or not.
+    assert len(pg.rows) == 3 and sum(r.firsts for r in pg.rows) == 4
+    assert [r.reason for r in pg.rows if not r.multiplier] == ["1sts went both ways"]
+    assert [r.picks_only for r in pg.rows].count(True) == 1 and len(pg.swaps) == 1
+    # The running price ends at the price the trade search uses.
+    assert len(pg.trend) == len(pp.counted)
+    assert pg.trend[-1][2] == pytest.approx(pp.multiplier)
+    # Sellers and buyers are credited; the buyer of team 2's 1st paid what it sold at.
+    t2 = next(t for t in pg.teams if t.name == "Team 2")
+    t9 = next(t for t in pg.teams if t.name == "Team 9")
+    assert t2.sold == 1 and t9.bought == 1 and t2.sold_at == pytest.approx(t9.bought_at)
+    # Today's prices are consensus value at the league price, next year split by tier.
+    first = pg.prices[0]
+    assert first.tier == "early" and first.league_value == pytest.approx(first.value * pp.multiplier)
+    assert {r.tier for r in pg.prices[3:]} == {"any"}
+    assert pg.mine and all(lv == pytest.approx(v * pp.multiplier) for _, v, lv in pg.mine)
+    assert picks.chart(pg.trend)["dots"]
+    render.write_site(report, tmp_path)
+    page = (tmp_path / "picks.html").read_text()
+    assert "What a 1st costs here today" in page and "<svg" in page
+    assert 'href="picks.html"' in (tmp_path / "trades.html").read_text()
+
+
+def test_picks_page_without_trades():
+    from advisor import picks
+    raw = build()
+    raw["league_trades"] = []
+    rep = main.analyze(raw, today=TODAY)
+    assert rep["picks_page"].rows == [] and picks.chart(rep["picks_page"].trend) is None
 
 
 def test_lineup_week_runs_through_the_playoffs():
