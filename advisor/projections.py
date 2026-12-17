@@ -35,6 +35,41 @@ def fetch_sleeper_season(season):
     return http.get_json(f"{SLEEPER}/{season}", params=_pos_params())
 
 
+def fetch_defense_allowed(season, through_week, scoring, players_db):
+    """Fantasy points (this league's scoring) each NFL team has allowed per
+    game to each position, from Sleeper's weekly stats for weeks played so
+    far: {team: {pos: [points, games]}}. Kept small so the page's Refresh
+    button can reuse it."""
+    out = {}
+    for week in range(1, through_week):
+        rows = http.get_json(f"https://api.sleeper.app/stats/nfl/{season}/{week}", params=_pos_params())
+        week_pts = {}
+        for r in rows or []:
+            opp, pid = r.get("opponent"), r.get("player_id")
+            pos = (players_db.get(pid) or {}).get("position") or ((r.get("player") or {}).get("position"))
+            if not opp or pos not in POSITIONS:
+                continue
+            week_pts.setdefault(opp, {}).setdefault(pos, 0.0)
+            week_pts[opp][pos] += score(r.get("stats"), scoring)
+        for team, by_pos in week_pts.items():
+            for pos, pts in by_pos.items():
+                tot = out.setdefault(team, {}).setdefault(pos, [0.0, 0])
+                tot[0] += pts
+                tot[1] += 1
+    return out
+
+
+def matchup_ranks(defense_allowed):
+    """{pos: {team: rank}} where rank 1 allows the most points to that
+    position (the easiest matchup) and the last rank allows the fewest."""
+    ranks = {}
+    for pos in POSITIONS:
+        per_game = {t: v[pos][0] / v[pos][1] for t, v in (defense_allowed or {}).items() if v.get(pos) and v[pos][1]}
+        ordered = sorted(per_game, key=lambda t: -per_game[t])
+        ranks[pos] = {t: i + 1 for i, t in enumerate(ordered)}
+    return ranks
+
+
 def fetch_fp_week():
     pages = {}
     for pos, page in FP_PAGES.items():
