@@ -1,0 +1,52 @@
+name: Player values
+
+# Downloads every value source every 3 hours into values.json on the data
+# branch. The Refresh button on the site reads it from there, so a refresh
+# reruns the trade search on values at most a few hours old. Sources whose
+# copy is under 3 hours old are skipped (FantasyCalc's API terms ask for no
+# more than one call per query every 3 hours), and a source that fails keeps
+# its last good copy.
+
+on:
+  schedule:
+    - cron: "20 */3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write  # saves values.json to the data branch
+
+concurrency:
+  group: values
+  cancel-in-progress: false
+
+jobs:
+  values:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Load the data branch
+        run: |
+          if git fetch -q origin data:refs/remotes/origin/data; then
+            git worktree add -q -B data logbook origin/data
+          else
+            git worktree add -q --orphan -b data logbook
+          fi
+      - name: Download player values
+        run: python -m advisor.values --cache logbook/values.json
+      - name: Save them
+        run: |
+          cd logbook
+          git add values*.json
+          if ! git diff --cached --quiet; then
+            git -c user.name="dynasty-advisor" -c user.email="actions@users.noreply.github.com" commit -qm "Player values $(TZ=America/New_York date '+%Y-%m-%d %H:%M')"
+            # The daily build also writes to this branch.
+            for i in 1 2 3 4; do
+              git push -q origin data && break
+              git -c user.name="dynasty-advisor" -c user.email="actions@users.noreply.github.com" pull -q --rebase origin data
+            done
+          fi

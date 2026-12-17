@@ -6,7 +6,7 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import config
+from . import config, consensus, trades
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 PAGES = (
@@ -23,6 +23,7 @@ SHORT_SOURCE = {
     "FantasyCalc": "FC",
     "KeepTradeCut": "KTC",
     "FantasyPros (via DynastyProcess)": "FP",
+    "RosterAudit": "RA",
 }
 
 
@@ -42,6 +43,11 @@ def day(iso):
     return date.fromisoformat(iso).strftime("%b %-d") if iso else ""
 
 
+def et(when):
+    """A datetime as Eastern time, like 'Wed Dec 16, 9:20 AM ET'."""
+    return when.astimezone(ZoneInfo("America/New_York")).strftime("%a %b %-d, %-I:%M %p ET") if when else ""
+
+
 def pct(x):
     return "" if x is None else f"{'+' if x >= 0 else ''}{x * 100:.1f}%"
 
@@ -52,6 +58,8 @@ def _env():
     env.filters["num"] = num
     env.filters["day"] = day
     env.filters["pct"] = pct
+    env.filters["et"] = et
+    env.globals["KINDS"] = trades.KINDS
     env.globals["SHORT_SOURCE"] = SHORT_SOURCE
     env.globals["PAGES"] = PAGES
     return env
@@ -96,6 +104,8 @@ def write_site(report, out_dir):
     ctx = dict(report, fetched_ms=fetched_ms, morning_ms=round(morning.timestamp() * 1000) if morning else fetched_ms,
                is_refresh=report.get("is_refresh", False), pick_years=config.PICK_YEARS_AHEAD, updated=local.strftime("%a %b %-d, %-I:%M %p ET"),
                sources=[s.name for s in report["consensus"].used], player=player, cfg=config,
+               source_shares=dict(consensus.shares(report["consensus"].used)),
+               values_at=et(report.get("values_updated")),
                log_by_key={r.key: r for r in report.get("log_rows") or []})
     for filename, title in PAGES:
         html = env.get_template(filename).render(ctx, page=filename, title=title)

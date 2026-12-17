@@ -36,6 +36,10 @@ def fetch(league_id):
     return data
 
 
+def fetch_players():
+    return http.get_json(f"{BASE}/players/nfl")
+
+
 def last_regular_week(league):
     return int((league.get("settings") or {}).get("playoff_week_start") or 15) - 1
 

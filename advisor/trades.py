@@ -44,6 +44,20 @@ class Idea:
     key: str = ""
     score: float = 0.0
     tags: list = field(default_factory=list)
+    kind: str = ""  # which search found it: KINDS
+
+    @property
+    def gain(self):
+        """Consensus value Oscar comes out ahead."""
+        return self.get_value - self.give_value
+
+
+# The three searches, as the Trades page labels them.
+KINDS = {
+    "lineup": "Helps their lineup",
+    "picks": "Picks into one",
+    "upgrade": "Picks to move up",
+}
 
 
 def idea_key(partner_roster_id, give_keys, get_keys):
@@ -185,7 +199,7 @@ def fits_direction(call, give, get, numbers):
 
 
 def find(league_teams, me_team, call, roster_positions, per_game=None, premium=1.0, exclude=(),
-         limit=config.TRADE_IDEAS):
+         limit=config.TRADE_IDEAS, per_partner=config.TRADE_IDEAS_PER_PARTNER, spread=True):
     """Best offers to send. `exclude` holds idea keys Oscar marked as denied."""
     roster_size = sum(1 for s in roster_positions if s not in ("IR", "TAXI"))
     me = TeamState(me_team, roster_positions, roster_size, per_game)
@@ -220,9 +234,40 @@ def find(league_teams, me_team, call, roster_positions, per_game=None, premium=1
                         continue
                     found.append(_idea(partner, give, get, nums, call, premium))
         found.sort(key=lambda i: -i.score)
-        ideas += _distinct(found)[: config.TRADE_IDEAS_PER_PARTNER]
+        ideas += _distinct(found)[:per_partner]
     ideas.sort(key=lambda i: -i.score)
-    return _spread(ideas)[:limit]
+    return (_spread(ideas) if spread else ideas)[:limit]
+
+
+def best(league_teams, me_team, call, roster_positions, per_game=None, premium=1.0, exclude=(),
+         limit=config.TRADE_IDEAS + config.TRADE_BACKUPS):
+    """One list of the best-value offers from all three searches (players for
+    players, spare picks into one asset, picks added to move up), ranked by
+    the consensus value Oscar gains. Each of his assets shows up at most
+    TRADE_ASSET_REPEATS times, each package once, and each partner at most
+    TRADE_IDEAS_PER_PARTNER times, so the list offers real choices."""
+    exclude = set(exclude)
+    lineup = find(league_teams, me_team, call, roster_positions, per_game, premium, exclude,
+                  limit=limit * 4, per_partner=config.TRADE_IDEAS_PER_PARTNER * 2, spread=False)
+    exclude |= {i.key for i in lineup}
+    picks = find_pick_deals(league_teams, me_team, call, roster_positions, per_game, premium, exclude, limit=limit)
+    exclude |= {i.key for i in picks}
+    ups = find_pick_upgrades(league_teams, me_team, call, roster_positions, per_game, premium, exclude, limit=limit)
+    for kind, found in (("lineup", lineup), ("picks", picks), ("upgrade", ups)):
+        for i in found:
+            i.kind = kind
+    return rank(lineup + picks + ups)[:limit]
+
+
+def rank(ideas):
+    ideas = sorted(ideas, key=lambda i: (-round(i.gain), -i.score))
+    per_partner, out = {}, []
+    for i in _spread(ideas):
+        n = per_partner.get(i.partner.roster_id, 0)
+        if n < config.TRADE_IDEAS_PER_PARTNER:
+            per_partner[i.partner.roster_id] = n + 1
+            out.append(i)
+    return out
 
 
 def pick_round(asset):
@@ -392,39 +437,14 @@ def pick_room(me_team, league, players_db, today_season):
     }
 
 
-def keep_offers(specs, league_teams, me_team, call, roster_positions, per_game, premium, changed):
-    """This morning's offers, re-valued on today's rosters, without searching
-    again. An offer is dropped when Oscar's roster or the partner's roster
-    changed since the morning (`changed` holds those roster ids) or when one
-    of its players or picks is gone."""
-    if me_team.roster_id in changed:
-        return []
-    roster_size = sum(1 for s in roster_positions if s not in ("IR", "TAXI"))
-    me = TeamState(me_team, roster_positions, roster_size, per_game)
-    mine = {a.key: a for a in assets_for(me_team, 0)}
-    teams = {t.roster_id: t for t in league_teams}
-    out = []
-    for spec in specs:
-        partner = teams.get(spec["partner"])
-        if not partner or partner.roster_id in changed:
-            continue
-        theirs = {a.key: a for a in assets_for(partner, 0)}
-        give = [mine.get(k) for k in spec["give"]]
-        get = [theirs.get(k) for k in spec["get"]]
-        if None in give or None in get:
-            continue
-        them = TeamState(partner, roster_positions, roster_size, per_game)
-        out.append(_idea(partner, tuple(give), tuple(get), evaluate(me, them, give, get, premium), call, premium))
-    return out
-
-
 def _spread(ideas):
     """Across partners: the same package of Oscar's once, and each of
-    Oscar's assets in at most two ideas, so the list offers real choices."""
+    Oscar's assets in at most TRADE_ASSET_REPEATS ideas, so the list offers
+    real choices."""
     used_packages, uses, out = set(), {}, []
     for i in ideas:
         package = frozenset(a.key for a in i.give)
-        if package in used_packages or any(uses.get(a.key, 0) >= 2 for a in i.give):
+        if package in used_packages or any(uses.get(a.key, 0) >= config.TRADE_ASSET_REPEATS for a in i.give):
             continue
         used_packages.add(package)
         for a in i.give:
