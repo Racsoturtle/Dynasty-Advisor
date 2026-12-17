@@ -59774,6 +59774,230 @@
     ]
    ],
    "issue": null
+  },
+  "5905eeb2b8": {
+   "partner_id": 6,
+   "partner": "Golden Shower",
+   "give": [
+    [
+     "12512",
+     "Quinshon Judkins"
+    ],
+    [
+     "pick:2028:2:8",
+     "Jawshwaghanda's 2028 2nd"
+    ]
+   ],
+   "get": [
+    [
+     "pick:2027:1:6",
+     "mattswider's 2027 1st (mid)"
+    ],
+    [
+     "9228",
+     "Bryce Young"
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.228718,
+   "first_league_edge": 0.067256,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.228718,
+     0.067256
+    ]
+   ],
+   "issue": null
+  },
+  "55503df3a5": {
+   "partner_id": 13,
+   "partner": "The Auto Bids",
+   "give": [
+    [
+     "11646",
+     "Jalen Coker"
+    ],
+    [
+     "pick:2028:2:8",
+     "Jawshwaghanda's 2028 2nd"
+    ]
+   ],
+   "get": [
+    [
+     "pick:2028:1:13",
+     "dbransfield's 2028 1st"
+    ],
+    [
+     "11628",
+     "Marvin Harrison Jr."
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.243189,
+   "first_league_edge": 0.088469,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.243189,
+     0.088469
+    ]
+   ],
+   "issue": null
+  },
+  "21aeb90915": {
+   "partner_id": 1,
+   "partner": "Sparvero\u2019s Soldiers",
+   "give": [
+    [
+     "7526",
+     "Jaylen Waddle"
+    ],
+    [
+     "13274",
+     "Germie Bernard"
+    ]
+   ],
+   "get": [
+    [
+     "pick:2028:1:10",
+     "DecStablow's 2028 1st"
+    ],
+    [
+     "12534",
+     "Kyle Monangai"
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.230154,
+   "first_league_edge": 0.082856,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.230154,
+     0.082856
+    ]
+   ],
+   "issue": null
+  },
+  "c7d4b38d3c": {
+   "partner_id": 1,
+   "partner": "Sparvero\u2019s Soldiers",
+   "give": [
+    [
+     "13269",
+     "Fernando Mendoza"
+    ],
+    [
+     "11646",
+     "Jalen Coker"
+    ]
+   ],
+   "get": [
+    [
+     "6804",
+     "Jordan Love"
+    ],
+    [
+     "pick:2028:1:1",
+     "amilardo's 2028 1st"
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.19081,
+   "first_league_edge": 0.086347,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.19081,
+     0.086347
+    ]
+   ],
+   "issue": null
+  },
+  "18c87efb31": {
+   "partner_id": 12,
+   "partner": "BigDawgSP26",
+   "give": [
+    [
+     "13269",
+     "Fernando Mendoza"
+    ],
+    [
+     "13274",
+     "Germie Bernard"
+    ]
+   ],
+   "get": [
+    [
+     "pick:2027:1:12",
+     "BigDawgSP26's 2027 1st (late)"
+    ],
+    [
+     "3163",
+     "Jared Goff"
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.12106,
+   "first_league_edge": 0.091281,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.12106,
+     0.091281
+    ]
+   ],
+   "issue": null
+  },
+  "4e6b12ee21": {
+   "partner_id": 8,
+   "partner": "Jawshwaghanda",
+   "give": [
+    [
+     "12469",
+     "Dylan Sampson"
+    ],
+    [
+     "pick:2029:2:5",
+     "bmatthews31's 2029 2nd"
+    ]
+   ],
+   "get": [
+    [
+     "9224",
+     "Chase Brown"
+    ]
+   ],
+   "first_seen": "2026-12-16",
+   "first_edge": 0.087914,
+   "first_league_edge": 0.087914,
+   "days_recommended": 1,
+   "last_recommended": "2026-12-16",
+   "denied": false,
+   "checks": [
+    [
+     "2026-12-16",
+     0.087914,
+     0.087914
+    ]
+   ],
+   "issue": null
   }
  }
 }
