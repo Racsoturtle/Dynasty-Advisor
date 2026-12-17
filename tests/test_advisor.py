@@ -783,6 +783,62 @@ def test_a_profile_missing_from_the_league_is_skipped(tmp_path, monkeypatch):
     assert "Team not found" in (tmp_path / "site" / "index.html").read_text()
 
 
+def test_lineup_week_runs_through_the_playoffs():
+    from advisor import sleeper
+    league = {"season": "2026", "settings": {"playoff_week_start": 15, "playoff_teams": 8}}
+    state = {"season": "2026", "season_type": "regular", "week": 15}
+    assert sleeper.last_playoff_week(league) == 17
+    assert sleeper.current_week(league, state) is None
+    assert sleeper.lineup_week(league, state) == 15
+    assert sleeper.lineup_week(league, dict(state, week=18)) is None
+    assert sleeper.lineup_week(league, dict(state, season_type="off")) is None
+
+
+def _playoff_report():
+    raw = build(weeks_played=14)
+    me = next(u["user_id"] for u in raw["sleeper"]["users"] if u["display_name"] == "Racsoturtle")
+    my_rid = next(r["roster_id"] for r in raw["sleeper"]["rosters"] if r["owner_id"] == me)
+    rows = [dict(r, points=0.0) for r in raw["sleeper"]["matchups"][14]]
+    raw["sleeper"]["matchups"][15] = rows
+    opp = next(r["roster_id"] for r in rows if r["matchup_id"] == next(
+        m["matchup_id"] for m in rows if m["roster_id"] == my_rid) and r["roster_id"] != my_rid)
+    raw["sleeper"]["brackets"] = {"winners": [{"r": 1, "m": 1, "t1": my_rid, "t2": opp},
+                                              {"r": 2, "m": 2}, {"r": 3, "m": 3, "p": 1}], "losers": []}
+    return raw, my_rid, opp
+
+
+def test_playoff_week_still_gets_lineup_advice(tmp_path):
+    raw, my_rid, opp = _playoff_report()
+    rep = main.analyze(raw, today=TODAY)
+    assert rep["week"] is None and rep["lineup_week"] == 15
+    assert all(s.pid for s in rep["advice"].slots)
+    m = rep["matchup"]
+    assert m and m.opponent_id == opp and m.stage == "Quarterfinals" and m.stakes == "winners"
+    assert 0 < m.win_prob < 1 and m.my_projected > 0 and m.opp_projected > 0
+    render.write_site(rep, tmp_path)
+    page = (tmp_path / "lineup.html").read_text()
+    assert "Quarterfinals" in page and "to beat" in page and "no games" not in page
+
+
+def test_players_whose_game_started_are_locked():
+    raw, my_rid, _ = _playoff_report()
+    s = raw["sleeper"]
+    roster = next(r for r in s["rosters"] if r["roster_id"] == my_rid)
+    starter = roster["starters"][1]  # an RB
+    bench = [p for p in roster["players"] if p not in roster["starters"] and p not in (roster.get("taxi") or [])]
+    teams_ = {s["players"][starter]["team"]} | {s["players"][p]["team"] for p in bench}
+    s["schedule"] = [{"week": 15, "date": "2026-12-17", "home": t, "away": f"X{i}", "status": "complete"}
+                     for i, t in enumerate(sorted(t for t in teams_ if t))]
+    for m in s["matchups"][15]:
+        if m["roster_id"] == my_rid:
+            m["players_points"] = {starter: 1.5}
+    rep = main.analyze(raw, today=TODAY)
+    a = rep["advice"]
+    assert a.slots[1].pid == starter and a.slots[1].points == 1.5
+    started_bench = {p for p in bench if s["players"][p]["team"] in teams_ and p != starter}
+    assert not started_bench & {x.pid for x in a.slots}
+
+
 def test_playoff_spots_split_by_division():
     from advisor.odds import qualifiers
     wins = {1: 10, 2: 9, 3: 8, 4: 7, 5: 3, 6: 2, 7: 1, 8: 0}

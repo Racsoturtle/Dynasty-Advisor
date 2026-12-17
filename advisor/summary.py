@@ -7,15 +7,19 @@ SITE = config.SITE_URL
 
 def build(r):
     me, db = r["me"], r["players_db"]
-    week = r["week"]
+    week = r.get("lineup_week", r["week"])
     name = lambda pid: db.get(pid, {}).get("full_name") or pid  # noqa: E731
     lines = []
     if week is None:
         return f"No games this week. [Dashboard]({SITE})"
     odds = r["odds"].playoff.get(me.roster_id)
     label, _ = r["call"]
-    if odds is not None:
+    m = r.get("matchup")
+    if r["week"] is not None and odds is not None:
         lines.append(f"**Week {week}: {label}.** Playoff odds {odds:.0%}, projected {r['odds'].wins[me.roster_id]:.1f} wins.")
+    if m:
+        lines.append(f"**{m.stage}, week {week}:** {m.win_prob:.0%} to beat {m.opponent_name}, "
+                     f"{m.my_projected:.1f} to {m.opp_projected:.1f} projected.")
 
     advice = r["advice"]
     if advice.changes:

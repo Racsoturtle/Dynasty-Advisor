@@ -1,13 +1,38 @@
 {% extends "base.html" %}
+{% macro injury(pid) %}{% set pl = player(pid) %}{% if pl.injury %}<span class="pill {{ 'bad' if pl.injury in cfg.OUT_STATUSES else 'warn' }}">{{ pl.injury }}{% if pl.injury_part %} ({{ pl.injury_part }}){% endif %}</span>{% endif %}{% endmacro %}
+{% macro game(pid) %}{% set pl = player(pid) %}{% set g = games.get(pl.team) %}
+{%- if pid and g -%}
+{{ "vs" if g.home else "@" }} {{ g.opponent }} <span class="muted small">{{ g.day }}</span>
+{%- set r = matchup_ranks.get(pl.pos, {}).get(g.opponent) %}{% set n = matchup_ranks.get(pl.pos, {}) | length %}
+{%- if r and n >= 20 %} <span class="pill {{ 'good' if r <= 8 else 'bad' if r > n - 8 else '' }}" title="{{ g.opponent }} allows the {{ r | ordinal }} most points to {{ pl.pos }}s">{{ 'easy' if r <= 8 else 'tough' if r > n - 8 else 'avg' }} · {{ r | ordinal }}</span>{% endif %}
+{%- if pid in advice.locked or (matchup and matchup.opp_advice and pid in matchup.opp_advice.locked) %} <span class="pill">played</span>{% endif %}
+{%- elif pid and games and pl.team != "FA" %}<span class="pill bad">bye</span>{% endif %}
+{%- endmacro %}
 {% block body %}
 {% set a = advice %}
 {% set wp = week_proj %}
-{% if week is none %}
-<p class="lead">There are no regular-season games this week.</p>
+{% set m = matchup %}
+{% if lineup_week is none %}
+<p class="lead">There are no games for your league this week.</p>
 {% else %}
+{% set wk = "week " ~ lineup_week %}
+
+{% if m %}
+<div class="card call">
+  <div class="k">{{ m.stage }}, {{ wk }}</div>
+  <div class="v">{{ (m.win_prob * 100) | round | int }}% to beat {{ m.opponent_name }}</div>
+  <div>Your best lineup projects <b>{{ m.my_projected | num(1) }}</b> to their <b>{{ m.opp_projected | num(1) }}</b>
+  {%- if m.my_actual or m.opp_actual %}, counting {{ m.my_actual | num(1) }} to {{ m.opp_actual | num(1) }} already scored{% endif %}.
+  {% if m.opp_set_projected and (m.opp_projected - m.opp_set_projected) > 2 %}Their lineup set in Sleeper now projects {{ m.opp_set_projected | num(1) }}, so they have changes to make too.{% endif %}</div>
+  <div class="muted small">{% if m.stakes == "winners" %}Win and advance. {% elif m.stakes == "losers" %}You're in the consolation bracket. {% endif %}The chance comes from the projected margin and how much weekly scores in this league swing.</div>
+</div>
+{% endif %}
+
 <p class="lead">
-  {% if a.changes %}Make {{ a.changes | length }} change{{ "s" if a.changes | length > 1 }} for week {{ week }}. Your best lineup projects {{ a.projected | num(1) }} points, {{ (a.projected - a.current_projected) | num(1) }} more than the one set in Sleeper now.
-  {% else %}Your lineup for week {{ week }} is already the best one by consensus projection, at {{ a.projected | num(1) }} points.{% endif %}
+  {% if a.changes %}Make {{ a.changes | length }} change{{ "s" if a.changes | length > 1 }} for {{ wk }}. Your best lineup projects {{ a.projected | num(1) }} points, {{ (a.projected - a.current_projected) | num(1) }} more than the one set in Sleeper now.
+  {% else %}Your lineup for {{ wk }} is already the best one by consensus projection, at {{ a.projected | num(1) }} points.{% endif %}
+  {% set early = [] %}{% for s in a.slots %}{% set g = games.get(player(s.pid).team) %}{% if s.pid and g and g.day in ("Thu", "Fri", "Sat") and s.pid not in a.locked %}{% set _ = early.append(player(s.pid).name ~ " (" ~ g.day ~ ")") %}{% endif %}{% endfor %}
+  {% if early %}Set it before the early games lock: {{ early | join(", ") }}.{% endif %}
 </p>
 
 {% if a.changes %}
@@ -15,8 +40,8 @@
 <div class="card scroll"><table>
 <tr><th>Start</th><th>Instead of</th><th class="n">Gain</th></tr>
 {% for start, sit, gain in a.changes %}
-<tr><td><b>{{ player(start).name }}</b> <span class="muted small">{{ player(start).pos }}</span></td>
-<td>{% if sit %}{{ player(sit).name }} <span class="muted small">{{ player(sit).pos }}</span>{% else %}<span class="muted">an empty slot</span>{% endif %}</td>
+<tr><td><b>{{ player(start).name }}</b> <span class="muted small">{{ player(start).pos }}</span> {{ injury(start) }}</td>
+<td>{% if sit %}{{ player(sit).name }} <span class="muted small">{{ player(sit).pos }}</span> {{ injury(sit) }}{% else %}<span class="muted">an empty slot</span>{% endif %}</td>
 <td class="n">+{{ gain | num(1) }}</td></tr>
 {% endfor %}
 </table></div>
@@ -27,23 +52,23 @@
 <div class="card scroll"><table>
 {% for pid, why in a.warnings %}
 <tr><td>{{ player(pid).name }} <span class="muted small">{{ player(pid).pos }} {{ player(pid).team }}</span></td>
-<td><span class="pill {{ 'bad' if why in cfg.OUT_STATUSES or why == 'on bye' else 'warn' }}">{{ why }}</span></td></tr>
+<td><span class="pill {{ 'bad' if why in cfg.OUT_STATUSES or why == 'on bye' else 'warn' }}">{{ why }}{% if player(pid).injury_part and why != 'on bye' %} ({{ player(pid).injury_part }}){% endif %}</span>
+{% if why == "Questionable" %}<span class="muted small">Check inactives about 90 minutes before kickoff{% if games.get(player(pid).team) %} {{ games.get(player(pid).team).day }}{% endif %}.</span>{% endif %}</td></tr>
 {% endfor %}
 </table></div>
 {% endif %}
 
 <h2>Best lineup</h2>
 <div class="card scroll"><table>
-<tr><th>Slot</th><th>Player</th><th class="n">Projection</th><th class="n">Sleeper</th><th class="n">FantasyPros</th><th>Opp</th><th></th></tr>
+<tr><th>Slot</th><th>Player</th><th class="n">Proj</th><th class="n">Sleeper</th><th class="n">FPros</th></tr>
 {% for s in a.slots %}
 {% set pr = wp.players.get(s.pid) %}
 <tr><td class="muted">{{ s.slot }}</td>
-<td>{{ player(s.pid).name }} <span class="muted small">{{ player(s.pid).team }}</span></td>
+<td>{{ player(s.pid).name }} <span class="muted small">{{ player(s.pid).team }}</span> {{ injury(s.pid) }}
+<div class="small">{{ game(s.pid) }}</div></td>
 <td class="n"><b>{{ s.points | num(1) }}</b></td>
-<td class="n muted">{{ pr.by_source.get("Sleeper") | num(1) if pr else "" }}</td>
-<td class="n muted">{{ pr.by_source.get("FantasyPros") | num(1) if pr else "" }}</td>
-<td class="muted">{{ pr.opponent or "" if pr else "" }}</td>
-<td>{% if player(s.pid).injury %}<span class="pill {{ 'bad' if player(s.pid).injury in cfg.OUT_STATUSES else 'warn' }}">{{ player(s.pid).injury }}</span>{% endif %}</td></tr>
+<td class="n muted">{{ pr.by_source.get("Sleeper") | num(1) if pr and pr.by_source.get("Sleeper") is not none else "" }}</td>
+<td class="n muted">{{ pr.by_source.get("FantasyPros") | num(1) if pr and pr.by_source.get("FantasyPros") is not none else "" }}</td></tr>
 {% endfor %}
 </table></div>
 
@@ -52,20 +77,35 @@
 <div class="card scroll"><table>
 <tr><th>Starting</th><th>Over</th><th class="n">By</th><th>Why it's close</th></tr>
 {% for s, b, gap, disagree in a.close_calls %}
-<tr><td>{{ player(s).name }}</td><td>{{ player(b).name }}</td><td class="n">{{ gap | num(1) }}</td>
+<tr><td>{{ player(s).name }} <span class="muted small">{{ game(s) }}</span></td><td>{{ player(b).name }} <span class="muted small">{{ game(b) }}</span></td><td class="n">{{ gap | num(1) }}</td>
 <td>{% if disagree %}<span class="pill warn">sources disagree on the order</span>{% else %}<span class="pill">within {{ cfg.CLOSE_CALL_POINTS }} points</span>{% endif %}</td></tr>
 {% endfor %}
 </table></div>
+{% if m and m.win_prob < 0.35 %}<p class="muted small">You're the underdog, so in a close call lean toward the player with the bigger upside, like the one with the easier matchup.</p>
+{% elif m and m.win_prob > 0.65 %}<p class="muted small">You're favored, so in a close call lean toward the steadier player.</p>{% endif %}
 {% endif %}
 
 <h2>Bench</h2>
 <div class="card scroll"><table>
-<tr><th>Player</th><th class="n">Projection</th><th>Pos</th><th></th></tr>
+<tr><th>Player</th><th class="n">Proj</th><th>Pos</th><th>Game</th><th></th></tr>
 {% for pid, pts in a.bench %}
 <tr><td>{{ player(pid).name }} <span class="muted small">{{ player(pid).team }}</span></td><td class="n">{{ pts | num(1) }}</td><td>{{ player(pid).pos }}</td>
-<td>{% if player(pid).injury %}<span class="pill {{ 'bad' if player(pid).injury in cfg.OUT_STATUSES else 'warn' }}">{{ player(pid).injury }}</span>{% elif player(pid).team not in wp.teams_playing and wp.teams_playing %}<span class="pill">bye</span>{% endif %}</td></tr>
+<td>{{ game(pid) }}</td><td>{{ injury(pid) }}</td></tr>
+{% endfor %}
+</table></div>
+
+{% if m and m.opp_advice %}
+<h2>{{ m.opponent_name }}'s best lineup</h2>
+<div class="card scroll"><table>
+<tr><th>Slot</th><th>Player</th><th class="n">Proj</th><th>Game</th><th></th></tr>
+{% for s in m.opp_advice.slots %}
+<tr><td class="muted">{{ s.slot }}</td><td>{{ player(s.pid).name }} <span class="muted small">{{ player(s.pid).team }}</span></td>
+<td class="n">{{ s.points | num(1) }}</td><td>{{ game(s.pid) }}</td><td>{{ injury(s.pid) }}</td></tr>
 {% endfor %}
 </table></div>
 {% endif %}
-<p class="muted small">Projections are the average of {% for name, status in wp.sources %}{{ name }} ({{ status }}){{ ", " if not loop.last }}{% endfor %}. FantasyPros ranks are turned into points using Sleeper's projection at the same position rank, scored with this league's rules. Players ruled out are projected at zero.</p>
+{% endif %}
+<p class="muted small">Projections are the average of {% for name, status in wp.sources %}{{ name }} ({{ status }}){{ ", " if not loop.last }}{% endfor %}. FantasyPros ranks are turned into points using Sleeper's projection at the same position rank, scored with this league's rules. Players ruled out are projected at zero, and players whose game has started count what they've scored.
+{% if matchup_ranks.get("WR") %}Matchups rank each opponent by the fantasy points (this league's scoring) it has allowed per game to that position this season: "easy" is the 8 most generous, "tough" the 8 stingiest.{% endif %}
+Refresh from Sleeper updates rosters, scores, injuries and Sleeper's projections; FantasyPros and matchup ranks are from this morning.</p>
 {% endblock %}

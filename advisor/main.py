@@ -31,7 +31,7 @@ def collect_live(values_cache=None):
     # The page's Refresh button shows Sleeper moves made after this moment.
     raw = {"sleeper": league.__dict__, "fetched_at": fetched_at.isoformat()}
     season = league.league["season"]
-    week = sleeper.current_week(league.league, league.state)
+    week = sleeper.lineup_week(league.league, league.state)
     cache, value_errors = values.refresh(values_cache, league.players)
     values.into_raw(raw, cache, value_errors)
     raw["values_cache"] = cache
@@ -44,6 +44,8 @@ def collect_live(values_cache=None):
             ("sleeper_week_proj", lambda: projections.fetch_sleeper_week(season, week)),
             ("sleeper_season_proj", lambda: projections.fetch_sleeper_season(season)),
             ("fp_week", projections.fetch_fp_week),
+            ("defense_allowed", lambda: projections.fetch_defense_allowed(
+                season, week, league.league.get("scoring_settings") or {}, league.players)),
         ]
     for name, fn in fetchers:
         try:
@@ -153,14 +155,20 @@ def analyze(raw, today=None, profile=None):
     me = _find_me(data, league_teams, config.PROFILES[profile]["username"], raw.get("owner_id"))
 
     week = sleeper.current_week(data.league, data.state)
+    lineup_week = sleeper.lineup_week(data.league, data.state)
     week_proj = projections.build(
-        week, raw.get("sleeper_week_proj"), raw.get("sleeper_season_proj"), raw.get("fp_week"),
+        lineup_week, raw.get("sleeper_week_proj"), raw.get("sleeper_season_proj"), raw.get("fp_week"),
         data.league.get("scoring_settings") or {}, data.players, names, fp_ids)
     for key, label in (("sleeper_week_proj", "Sleeper"), ("fp_week", "FantasyPros")):
         if key in errors:
             week_proj.sources = [(n, st) if n != label else (n, f"unavailable: {errors[key]}") for n, st in week_proj.sources]
     my_roster = next(r for r in data.rosters if r["roster_id"] == me.roster_id)
-    advice = lineup.advise(my_roster, data.players, week_proj, data.league.get("roster_positions", []))
+    games = lineup.games_for_week(data.schedule, lineup_week)
+    my_matchup_row = next((m for m in data.matchups.get(lineup_week) or [] if m.get("roster_id") == me.roster_id), {})
+    advice = lineup.advise(my_roster, data.players, week_proj, data.league.get("roster_positions", []),
+                           games, my_matchup_row.get("players_points"))
+    my_matchup = lineup.matchup(data, me.roster_id, lineup_week, week_proj, games, advice, league_teams) \
+        if lineup_week else None
     league_odds = odds.simulate(data, league_teams, week_proj, week, seed=int(today.strftime("%Y%m%d")))
     deadline = int((data.league.get("settings") or {}).get("trade_deadline") or 0)
     my_odds = league_odds.playoff.get(me.roster_id, 0.0)
@@ -175,7 +183,11 @@ def analyze(raw, today=None, profile=None):
         "generated": datetime.now(timezone.utc),
         "fetched_at": datetime.fromisoformat(raw["fetched_at"]) if raw.get("fetched_at") else datetime.now(timezone.utc),
         "week": week,
+        "lineup_week": lineup_week,
         "week_proj": week_proj,
+        "games": games,
+        "matchup": my_matchup,
+        "matchup_ranks": projections.matchup_ranks(raw.get("defense_allowed")),
         "players_db": data.players,
         "advice": advice,
         "odds": league_odds,
