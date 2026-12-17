@@ -246,6 +246,9 @@ class TradeRead:
     got: list
     by_source: dict  # source -> implied multiplier on the 1sts
     multiplier: float | None
+    tid: str = ""
+    seller_id: str = ""
+    buyer_id: str = ""
 
 
 @dataclass
@@ -313,7 +316,8 @@ def measure(trades, prices, players_db):
         teams = t.get("teams") or {}
         out.trades.append(TradeRead(trade_date(t), teams.get(sell, f"Team {sell}"), teams.get(buy, f"Team {buy}"),
                                     [_label(k, players_db) for k in s[sell]["gives"]],
-                                    [_label(k, players_db) for k in s[sell]["gets"]], by_source, mult))
+                                    [_label(k, players_db) for k in s[sell]["gets"]], by_source, mult,
+                                    t["transaction_id"], sell, buy))
         if mult is not None:
             # One wild trade shouldn't swing the price: cap each at 3x either way.
             logs.append(max(-math.log(3), min(math.log(3), math.log(mult))))

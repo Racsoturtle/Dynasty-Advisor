@@ -6,13 +6,14 @@ from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import config
+from . import config, picks
 from jinja2 import Environment, PackageLoader, select_autoescape
 
 PAGES = (
     ("index.html", "Home"),
     ("lineup.html", "Lineup"),
     ("trades.html", "Trades"),
+    ("picks.html", "1sts"),
     ("checker.html", "Trade checker"),
     ("log.html", "Trade log"),
     ("waivers.html", "Waivers"),
@@ -96,7 +97,8 @@ def write_site(report, out_dir):
     ctx = dict(report, fetched_ms=fetched_ms, morning_ms=round(morning.timestamp() * 1000) if morning else fetched_ms,
                is_refresh=report.get("is_refresh", False), pick_years=config.PICK_YEARS_AHEAD, updated=local.strftime("%a %b %-d, %-I:%M %p ET"),
                sources=[s.name for s in report["consensus"].used], player=player, cfg=config,
-               log_by_key={r.key: r for r in report.get("log_rows") or []})
+               log_by_key={r.key: r for r in report.get("log_rows") or []},
+               picks_chart=picks.chart(report["picks_page"].trend) if report.get("picks_page") else None)
     for filename, title in PAGES:
         html = env.get_template(filename).render(ctx, page=filename, title=title)
         (out / filename).write_text(html)

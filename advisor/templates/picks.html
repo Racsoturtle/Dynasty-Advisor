@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block body %}
+{% set pp = pick_premium %}
+{% set pg = picks_page %}
+{% set ch = picks_chart %}
+<style>
+.pchart { width: 100%; max-width: 760px; min-width: 520px; height: auto; display: block; }
+.pchart .grid { stroke: var(--line); stroke-width: 1; }
+.pchart .par { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 4; }
+.pchart .axis { fill: var(--muted); font-size: 11px; }
+.pchart .price { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+.pchart .dot { fill: var(--accent); fill-opacity: .35; stroke: var(--card); stroke-width: 2; }
+.pchart .hit { fill: transparent; cursor: default; }
+.pchart .hit:hover + .dot, .pchart .dot.on { fill-opacity: 1; }
+.pchart .lbl { fill: var(--ink); font-size: 12px; font-weight: 600; }
+#ptip { min-height: 1.4em; }
+</style>
+
+<p class="lead">{% if not pp.counted %}No trade in this league has sold a 1st-round pick in a way that can be priced yet, so 1sts count at consensus value.{% elif pp.multiplier > 1.005 %}This league pays <b>{{ "%.2f" | format(pp.multiplier) }}x</b> consensus value for 1st-round picks. Selling a 1st here gets you about {{ ((pp.multiplier - 1) * 100) | round | int }}% more than the value sites say it's worth, and buying one costs that much extra.{% elif pp.multiplier < 0.995 %}This league pays only <b>{{ "%.2f" | format(pp.multiplier) }}x</b> consensus value for 1st-round picks, so 1sts are cheap to buy here and poor to sell.{% else %}This league pays about consensus value for 1st-round picks, so there's no premium to sell into yet.{% endif %}</p>
+
+<div class="tiles">
+  <div class="tile"><div class="k">League price</div><div class="v">{{ "%.2f" | format(pp.multiplier) }}x</div><div class="s">{% if pp.raw %}{{ "%.2f" | format(pp.raw) }}x before the pull toward 1.0x{% else %}no priced trades yet{% endif %}</div></div>
+  <div class="tile"><div class="k">1sts traded</div><div class="v">{{ pg.rows | sum(attribute="firsts") }}</div><div class="s">in {{ pg.rows | length }} trade{{ "" if pg.rows | length == 1 else "s" }} over the last {{ cfg.HISTORY_SEASONS }} seasons</div></div>
+  <div class="tile"><div class="k">Priced trades</div><div class="v">{{ pp.counted | length }}</div><div class="s">one team sold 1sts for players or lesser picks</div></div>
+</div>
+
+<h2>What a 1st costs here today</h2>
+<div class="card scroll"><table>
+  <thead><tr><th>Pick</th><th class="n">Consensus</th><th class="n">In this league</th><th>About the same as</th></tr></thead>
+  <tbody>
+  {% for r in pg.prices %}
+    <tr><td>{{ r.year }} 1st{% if r.tier != "any" %} <span class="muted small">{{ r.tier }}</span>{% endif %}</td><td class="n">{{ r.value | num }}</td><td class="n"><b>{{ r.league_value | num }}</b></td><td class="small">{{ r.like }}</td></tr>
+  {% else %}
+    <tr><td colspan="4" class="muted">No source prices future 1sts today.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="muted small">"In this league" is consensus value times the league price. "About the same as" is the rostered player whose consensus value is closest to that. {% if pg.prices and pg.prices[0].tier != "any" %}Next year's picks are split early, mid and late by how strong the original team looks now; later years are an average pick.{% endif %}</p>
+
+{% if pg.mine %}
+<h3>Your 1sts</h3>
+<div class="card scroll"><table>
+  <thead><tr><th>Pick</th><th class="n">Consensus</th><th class="n">In this league</th></tr></thead>
+  <tbody>
+  {% for label, v, lv in pg.mine %}<tr><td>{{ label }}</td><td class="n">{{ v | num }}</td><td class="n"><b>{{ lv | num }}</b></td></tr>{% endfor %}
+  </tbody>
+</table></div>
+{% endif %}
+
+<h2>Price over time</h2>
+<div class="card pad">
+{% if ch %}
+  <div class="scroll"><svg class="pchart" viewBox="0 0 {{ ch.w }} {{ ch.h }}" role="img" aria-label="What each trade paid for 1sts, and the league price after it">
+    {% for t in ch.ticks %}<line class="grid" x1="{{ ch.left }}" x2="{{ ch.right }}" y1="{{ t.y }}" y2="{{ t.y }}"/><text class="axis" x="{{ ch.left - 6 }}" y="{{ t.y + 4 }}" text-anchor="end">{{ "%.2f" | format(t.v) }}x</text>{% endfor %}
+    <line class="par" x1="{{ ch.left }}" x2="{{ ch.right }}" y1="{{ ch.one }}" y2="{{ ch.one }}"/>
+    <polyline class="price" points="{{ ch.line }}"/>
+    {% for d in ch.dots %}<circle class="hit" cx="{{ d.x }}" cy="{{ d.y }}" r="12" data-tip="{{ d.when.strftime('%b %-d, %Y') }}: {{ d.seller }} sold a 1st at {{ '%.2f' | format(d.m) }}x. League price after it: {{ '%.2f' | format(d.p) }}x."><title>{{ d.when.strftime('%b %-d, %Y') }}: {{ d.seller }} sold at {{ '%.2f' | format(d.m) }}x</title></circle><circle class="dot" cx="{{ d.x }}" cy="{{ d.y }}" r="5"/>{% endfor %}
+    <text class="lbl" x="{{ ch.end.x - 4 }}" y="{{ ch.end.y - 9 }}" text-anchor="end">League price {{ "%.2f" | format(ch.end.p) }}x</text>
+    <text class="axis" x="{{ ch.left }}" y="{{ ch.h - 8 }}">{{ ch.first.strftime("%b %Y") }}</text>
+    <text class="axis" x="{{ ch.right }}" y="{{ ch.h - 8 }}" text-anchor="end">{{ ch.last.strftime("%b %Y") }}</text>
+  </svg></div>
+  <p class="small" id="ptip">Each dot is one trade: what that sale paid for its 1sts. The line is the league price after each trade. The dashed line is 1.0x, consensus value.</p>
+  <script>
+  (function () {
+    const tip = document.getElementById("ptip"), base = tip.textContent;
+    document.querySelectorAll(".pchart .hit").forEach((c) => {
+      const dot = c.nextElementSibling;
+      const show = () => { tip.textContent = c.dataset.tip; document.querySelectorAll(".pchart .dot.on").forEach((d) => d.classList.remove("on")); dot.classList.add("on"); };
+      c.addEventListener("mouseenter", show); c.addEventListener("click", show);
+      c.addEventListener("mouseleave", () => { tip.textContent = base; dot.classList.remove("on"); });
+    });
+  })();
+  </script>
+{% else %}
+  <p class="muted small">Nothing to chart until a trade sells a 1st in a way that can be priced.</p>
+{% endif %}
+</div>
+
+{% if pg.teams %}
+<h2>Who buys and sells 1sts</h2>
+<div class="card scroll"><table>
+  <thead><tr><th>Team</th><th class="n">Sold</th><th class="n">Bought</th><th class="n">Sold them at</th><th class="n">Paid for them</th></tr></thead>
+  <tbody>
+  {% for t in pg.teams %}
+    <tr{% if t.me %} class="me"{% endif %}><td>{{ t.name }}</td><td class="n">{{ t.sold or "" }}</td><td class="n">{{ t.bought or "" }}</td>
+      <td class="n">{% if t.sold_at %}{{ "%.2f" | format(t.sold_at) }}x{% endif %}</td><td class="n">{% if t.bought_at %}{{ "%.2f" | format(t.bought_at) }}x{% endif %}</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+<p class="muted small">Counts are every 1st that moved, including swaps. The prices are averages over that team's priced trades only. A team that paid well above 1.0x is the one to offer a 1st to.</p>
+{% endif %}
+
+{% if pg.swaps %}
+<h2>1sts traded for picks</h2>
+<div class="card pad">
+  <p class="small muted">Trades with nothing but picks in them. They can't be priced against players, but they show how the league trades 1sts against later years and later rounds.</p>
+  {% for r in pg.swaps %}
+  <p class="small"><b>{{ r.when.strftime("%b %-d, %Y") }}:</b> {% for name, gave, got in r.sides %}{% if loop.first %}{{ name }} gave {{ gave | join(", ") }} for {{ got | join(", ") }}.{% endif %}{% endfor %}{% if r.multiplier %} <span class="muted">Priced at {{ "%.2f" | format(r.multiplier) }}x.</span>{% endif %}</p>
+  {% endfor %}
+</div>
+{% endif %}
+
+<h2>Every trade with a 1st</h2>
+<div class="card scroll"><table>
+  <thead><tr><th>Date</th><th>Team</th><th>Gave</th><th>Got</th><th class="n">1st sold at</th><th>Sources</th></tr></thead>
+  <tbody>
+  {% for r in pg.rows %}
+    {% for name, gave, got in r.sides %}
+    <tr>{% if loop.first %}<td class="small" rowspan="{{ r.sides | length }}">{{ r.when.strftime("%b %-d, %Y") }}</td>{% endif %}
+      <td>{{ name }}</td><td class="small">{{ gave | join(", ") or "nothing" }}</td><td class="small">{{ got | join(", ") or "nothing" }}</td>
+      {% if loop.first %}<td class="n" rowspan="{{ r.sides | length }}">{% if r.multiplier %}<b>{{ "%.2f" | format(r.multiplier) }}x</b>{% else %}<span class="muted">n/a</span>{% endif %}</td>
+      <td class="small muted" rowspan="{{ r.sides | length }}" style="white-space: normal">{% if r.multiplier %}{% for s, m in r.by_source.items() %}{{ SHORT_SOURCE.get(s, s) }} {{ "%.2f" | format(m) }}x{% if not loop.last %}, {% endif %}{% endfor %}{% else %}Not counted: {{ r.reason }}{% endif %}</td>{% endif %}</tr>
+    {% endfor %}
+  {% else %}
+    <tr><td colspan="6" class="muted">No trade in the last {{ cfg.HISTORY_SEASONS }} seasons moved a 1st-round pick.</td></tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+
+<p class="muted small">How the price is measured: for every two-team trade where only one side gave up 1sts, each value source (FantasyCalc, KeepTradeCut, FantasyPros) prices both sides with its values on the trade date, and the price is what the 1sts had to be worth for the two sides to match. Each source is one vote. In a package the best piece counts fully and each next piece counts {{ (cfg.PACKAGE_WEIGHTS[1] * 100) | int }}%, then {{ (cfg.PACKAGE_WEIGHTS[2] * 100) | int }}%. One trade can move the price at most 3x either way, and with few trades the price is pulled toward 1.0x as if {{ cfg.PREMIUM_PRIOR_TRADES }} fair trades had also been seen, within {{ cfg.PREMIUM_RANGE[0] }}x to {{ cfg.PREMIUM_RANGE[1] }}x. Picks are priced as mid-round because the draft order wasn't known at the time. Trade ideas on the <a href="trades.html">Trades</a> page count your 1sts at this price when judging how a deal looks to the other team.</p>
+{% endblock %}
