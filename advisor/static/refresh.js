@@ -1,8 +1,9 @@
 // The Refresh button's full rebuild. Loads Python in the browser (Pyodide),
-// pulls fresh rosters, picks and scores from Sleeper, and reruns the same
-// analysis the morning build ran on this morning's values and projections.
-// This morning's trade offers are kept rather than searched again, minus any
-// whose rosters changed. Returns {filename: text} for every page and data file.
+// pulls fresh rosters, picks and scores from Sleeper and the newest player
+// values (refreshed every 3 hours on the repo's data branch), and reruns the
+// same analysis the morning build ran, trade search included, so the offers
+// reflect today's values and rosters. Returns {filename: text} for every page
+// and data file.
 window.FullRefresh = async function (status) {
   const base = new URL("engine/", location.href).href;
   // Python itself is shared by every profile, one folder up.
@@ -15,6 +16,24 @@ window.FullRefresh = async function (status) {
   const raw = await get(base + "raw.json").then((r) => r.json());
   const LEAGUE = raw.sleeper.league.league_id;
   const s = raw.sleeper;
+
+  status("Getting the newest player values…");
+  try {
+    // Values the 3-hourly job saved. Only replaces this morning's copy when newer.
+    const v = await get(raw.values_url + "?t=" + Date.now()).then((r) => r.json());
+    if (v && v.sources && (!raw.values_updated || v.updated > raw.values_updated)) {
+      Object.entries(v.sources).forEach(([key, entry]) => {
+        if (!entry || entry.data == null) return;
+        raw[key] = entry.data;
+        raw.values_at = { ...(raw.values_at || {}), [key]: entry.at };
+        if (raw.errors) delete raw.errors[key];
+      });
+      if (raw.ktc_dd != null && raw.errors) delete raw.errors.ktc;
+      raw.values_updated = v.updated;
+    }
+  } catch (e) {
+    console.warn("Kept this morning's values:", e);
+  }
 
   status("Checking Sleeper…");
   const [league, state, rosters, users, tradedPicks] = await Promise.all([
@@ -40,7 +59,7 @@ window.FullRefresh = async function (status) {
     .sort((a, b) => (a.status_updated || a.created || 0) - (b.status_updated || b.created || 0));
   const fetchedAt = new Date();
 
-  raw.baseline = { rosters: s.rosters, traded_picks: s.traded_picks };
+  raw.refreshed = true;
   raw.morning_fetched_at = raw.fetched_at;
   raw.fetched_at = fetchedAt.toISOString();
   raw.sleeper = { ...s, league, state, rosters, users, traded_picks: tradedPicks,
@@ -73,7 +92,7 @@ window.FullRefresh = async function (status) {
   py.unpackArchive(lib, "zip", { extractDir: "/lib" });
   py.unpackArchive(app, "zip", { extractDir: "/app" });
 
-  status("Rebuilding every page…");
+  status("Rebuilding every page and searching for trades…");
   await new Promise((ok) => setTimeout(ok, 30)); // let the status paint before Python takes over
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(fetchedAt);
   py.globals.set("RAW_JSON", JSON.stringify(raw));

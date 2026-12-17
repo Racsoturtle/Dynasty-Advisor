@@ -49,12 +49,34 @@ def test_scale_of_a_source_does_not_matter():
         assert one.player(pid) == pytest.approx(two.player(pid))
 
 
-def test_sources_count_equally():
+def test_sources_with_equal_weight_count_equally():
     a = _source("A", [100, 50, 20, 10])
     b = _source("B", [100, 50, 20, 10])
     b.players["0"], b.players["3"] = b.players["3"], b.players["0"]  # B flips best and worst
     c = consensus.build([a, b], today=TODAY)
     assert c.player("0") == pytest.approx(c.player("3"))
+
+
+def test_sources_count_by_their_weight(monkeypatch):
+    from advisor import config
+    monkeypatch.setattr(config, "SOURCE_WEIGHTS", {"A": 0.75, "B": 0.25})
+    a = _source("A", [100, 50, 20, 10])
+    b = _source("B", [100, 50, 20, 10])
+    b.players["0"], b.players["3"] = b.players["3"], b.players["0"]
+    c = consensus.build([a, b], today=TODAY)
+    v = c.players["0"]
+    assert v.consensus == pytest.approx(0.75 * v.by_source["A"] + 0.25 * v.by_source["B"])
+    assert c.player("0") > c.player("3")
+    assert dict(consensus.shares(c.used)) == {"A": 75, "B": 25}
+
+
+def test_a_source_without_a_player_leaves_the_others_to_fill_in(monkeypatch):
+    from advisor import config
+    monkeypatch.setattr(config, "SOURCE_WEIGHTS", {"A": 0.5, "B": 0.5})
+    a = _source("A", [100, 50, 20, 10])
+    b = _source("B", [100, 50, 20])
+    c = consensus.build([a, b], today=TODAY)
+    assert c.players["3"].consensus == pytest.approx(c.players["3"].by_source["A"])
 
 
 def test_stale_source_is_left_out():
@@ -81,9 +103,30 @@ def report():
     return main.analyze(build(), today=TODAY)
 
 
-def test_all_three_sources_used(report):
-    assert len(report["consensus"].used) == 3
+def test_all_four_sources_used(report):
+    assert {s.name for s in report["consensus"].used} == {
+        "FantasyCalc", "KeepTradeCut", "FantasyPros (via DynastyProcess)", "RosterAudit"}
     assert not report["consensus"].dropped
+    ktc_src = next(s for s in report["consensus"].used if s.name == "KeepTradeCut")
+    assert ktc_src.via == ""  # KTC's own page worked, so Dynasty Daddy wasn't needed
+
+
+def test_dynasty_daddy_stands_in_when_ktc_fails():
+    raw = build()
+    raw["ktc"] = []
+    rep = main.analyze(raw, today=TODAY)
+    ktc_src = next(s for s in rep["consensus"].used if s.name == "KeepTradeCut")
+    assert ktc_src.via == "Dynasty Daddy" and len(ktc_src.players) > 300
+    assert ktc_src.picks[(2027, 1, "early")] == 6000
+    assert not rep["consensus"].dropped
+
+
+def test_rosteraudit_keeps_only_skill_players():
+    from advisor.sources import rosteraudit
+    db = {"1": {"position": "WR"}, "2": {"position": "K"}, "3": {"position": "QB"}}
+    got = rosteraudit.slim({"1": {"sf": 10, "1qb": 12}, "2": {"sf": 5, "1qb": 5}, "3": {"sf": 9, "1qb": 0},
+                            "attribution": "Values by RosterAudit.com"}, db)
+    assert got == {"1": 12}
 
 
 def test_finds_my_team(report):
@@ -134,11 +177,40 @@ def test_snapshot_round_trip(tmp_path):
 
 def test_missing_source_still_builds():
     raw = build()
-    raw["ktc"] = None
+    raw["ktc"] = raw["ktc_dd"] = None
     raw["errors"] = {"ktc": "HTTPError: 403"}
     rep = main.analyze(raw, today=TODAY)
     assert [n for n, _ in rep["consensus"].dropped] == ["KeepTradeCut"]
-    assert len(rep["consensus"].used) == 2
+    assert "403" in rep["consensus"].dropped[0][1]
+
+
+def test_values_cache_only_downloads_sources_older_than_three_hours():
+    from datetime import datetime, timedelta, timezone
+    from advisor import values
+    now = datetime(2026, 12, 16, 15, tzinfo=timezone.utc)
+    calls = []
+
+    def fetch(key, ok=True):
+        def fn():
+            calls.append(key)
+            if not ok:
+                raise RuntimeError("down")
+            return [key]
+        return fn
+
+    cache = {"sources": {"fantasycalc": {"at": (now - timedelta(hours=1)).isoformat(), "data": ["old fc"]},
+                         "ktc_dd": {"at": (now - timedelta(hours=4)).isoformat(), "data": ["old dd"]},
+                         "rosteraudit": {"at": (now - timedelta(days=1)).isoformat(), "data": ["old ra"]}}}
+    new, errors = values.refresh(cache, {}, now, {"fantasycalc": fetch("fantasycalc"), "ktc_dd": fetch("ktc_dd"),
+                                                  "rosteraudit": fetch("rosteraudit", ok=False),
+                                                  "dp_values": fetch("dp_values")})
+    assert calls == ["ktc_dd", "rosteraudit", "dp_values"]  # FantasyCalc is under 3 hours old
+    assert new["sources"]["fantasycalc"]["data"] == ["old fc"]
+    assert new["sources"]["ktc_dd"] == {"at": now.isoformat(), "data": ["ktc_dd"]}
+    assert new["sources"]["rosteraudit"]["data"] == ["old ra"] and "rosteraudit" in errors  # kept on failure
+    raw = values.into_raw({"errors": {"ktc": "403"}}, new, errors)
+    assert raw["ktc_dd"] == ["ktc_dd"] and raw["ktc"] is None and "ktc" not in raw["errors"]
+    assert raw["values_at"]["ktc_dd"] == now.isoformat() and raw["values_updated"] == now.isoformat()
 
 
 def test_lineup_fills_every_slot_and_skips_out_players(report):
@@ -203,11 +275,35 @@ def test_trade_ideas_follow_the_rules(report):
     ideas = report["trade_ideas"]
     assert ideas
     for i in ideas:
-        assert config.TRADE_MIN_EDGE <= i.edge <= config.TRADE_MAX_EDGE
-        assert i.their_lineup_change > 0
+        assert config.TRADE_MIN_EDGE <= i.edge <= config.TRADE_MAX_TRUE_EDGE
+        assert i.league_edge <= config.TRADE_MAX_EDGE
         assert i.partner.roster_id != report["me"].roster_id
-        if report["call"][0] == "Hold":
-            assert i.my_points_change >= -config.HOLD_MAX_POINTS_LOSS
+        assert i.kind in ("lineup", "picks", "upgrade")
+        if i.kind == "lineup":
+            assert i.their_lineup_change > 0
+            if report["call"][0] == "Hold":
+                assert i.my_points_change >= -config.HOLD_MAX_POINTS_LOSS
+
+
+def test_trade_list_is_ranked_by_value_gained_and_spread_out(report):
+    from collections import Counter
+    from advisor import config
+    offers = report["trade_offers"]
+    gains = [round(i.gain) for i in offers]
+    assert gains == sorted(gains, reverse=True)
+    assert max(Counter(i.partner.roster_id for i in offers).values()) <= config.TRADE_IDEAS_PER_PARTNER
+    assert len({i.key for i in offers}) == len(offers)
+    uses = Counter(a.key for i in offers for a in i.give)
+    assert max(uses.values()) <= config.TRADE_ASSET_REPEATS
+    assert {"lineup", "picks", "upgrade"} >= {i.kind for i in offers}
+
+
+def test_trades_are_still_listed_after_the_deadline():
+    raw = build()
+    raw["sleeper"]["league"]["settings"]["trade_deadline"] = 3  # sample league is in week 5
+    rep = main.analyze(raw, today=TODAY)
+    assert rep["call"][0] == "Past deadline"
+    assert rep["trade_ideas"]
 
 
 def test_package_value_discounts_depth():
@@ -340,7 +436,7 @@ def test_trade_log_counts_days_and_revalues():
     one = _day(raw, TODAY)
     ideas = one["trade_ideas"]
     log = one["trade_log"]
-    assert set(log["ideas"]) == {i.key for i in ideas + one["pick_offers"] + one["upgrade_offers"]}
+    assert set(log["ideas"]) == {i.key for i in ideas}
     assert all(e["days_recommended"] == 1 for e in log["ideas"].values())
     again = _day(raw, TODAY, log=log)  # a second build the same day
     assert all(e["days_recommended"] == 1 for e in again["trade_log"]["ideas"].values())
@@ -421,14 +517,12 @@ def test_live_data_covers_every_rostered_player(report, tmp_path):
 
 def _refresh_raw(raw, morning):
     """What the Refresh button hands the analysis: this morning's trimmed data,
-    the morning's rosters as the baseline, and the offers to keep."""
-    import copy
+    flagged as a refresh."""
     import json
     from advisor import bundle
     slim = json.loads(json.dumps(bundle.slim(raw, morning)))
     slim["trade_log"] = morning["trade_log"]
-    slim["baseline"] = copy.deepcopy({"rosters": slim["sleeper"]["rosters"],
-                                      "traded_picks": slim["sleeper"]["traded_picks"]})
+    slim["refreshed"] = True
     slim["morning_fetched_at"] = slim["fetched_at"]
     return slim
 
@@ -437,7 +531,7 @@ def test_refresh_on_trimmed_data_matches_the_morning_pages(tmp_path):
     raw = build()
     morning = main.analyze(raw, today=TODAY)
     again = main.analyze(_refresh_raw(raw, morning), today=TODAY)
-    assert again["is_refresh"] and not again["offers_pulled"]
+    assert again["is_refresh"]
     assert [i.key for i in again["trade_offers"]] == [i.key for i in morning["trade_offers"]]
     render.write_site(morning, tmp_path / "a")
     render.write_site(again, tmp_path / "b")
@@ -446,46 +540,44 @@ def test_refresh_on_trimmed_data_matches_the_morning_pages(tmp_path):
     def same(text):  # build times and the refreshed-page flag differ by design
         return re.sub(r"\d{13}|updated [^<·]*|true|false", "", text)
 
-    for page in ("lineup.html", "waivers.html", "league.html", "index.html", "checker.json"):
+    for page in ("lineup.html", "waivers.html", "league.html", "index.html", "trades.html", "checker.json"):
         assert same((tmp_path / "a" / page).read_text()) == same((tmp_path / "b" / page).read_text()), page
 
 
-def test_refresh_drops_offers_whose_rosters_changed():
+def test_refresh_searches_again_on_new_values():
+    """Newer values from the data branch change the blend, and the trade
+    search runs again on them, so the list can change."""
     raw = build()
     morning = main.analyze(raw, today=TODAY)
-    offers = morning["trade_offers"]
-    partner = offers[0].partner.roster_id
     r = _refresh_raw(raw, morning)
-    roster = next(x for x in r["sleeper"]["rosters"] if x["roster_id"] == partner)
-    in_offers = {a.key for i in offers for a in i.get}
-    cut = next(pid for pid in roster["players"] if pid not in in_offers)
-    roster["players"].remove(cut)  # they cut someone who isn't in any offer
+    target = morning["trade_offers"][0].get[0].key
+    for row in r["fantasycalc"]:  # FantasyCalc now prices that player far higher
+        if row["player"].get("sleeperId") == target:
+            row["value"] *= 3
+    r["ktc"] = []  # and KTC's page is down, so Dynasty Daddy's KTC values step in
     after = main.analyze(r, today=TODAY)
-    assert after["changed_rosters"] == {partner}
-    kept = {i.key for i in after["trade_offers"]}
-    assert kept == {i.key for i in offers if i.partner.roster_id != partner}
-    picks_pulled = sum(1 for i in morning["pick_offers"] + morning["upgrade_offers"] if i.partner.roster_id == partner)
-    assert after["offers_pulled"] == len(offers) - len(kept) + picks_pulled
-    assert all(i.partner.roster_id != partner for i in after["pick_offers"])
-    row = next(x for x in after["log_rows"] if x.key == offers[0].key)
-    assert row.status == "dropped" and "refresh" in row.note
+    assert after["consensus"].player(target) > morning["consensus"].player(target)
+    assert next(s for s in after["consensus"].used if s.name == "KeepTradeCut").via == "Dynasty Daddy"
+    assert [i.key for i in after["trade_offers"]] != [i.key for i in morning["trade_offers"]]
+    for i in after["trade_offers"]:
+        assert i.league_edge <= 0.10 + 1e-9
 
 
-def test_refresh_drops_every_offer_when_my_roster_changed(tmp_path):
+def test_refresh_searches_again_when_my_roster_changed(tmp_path):
     raw = build()
     morning = main.analyze(raw, today=TODAY)
     me = morning["me"]
     r = _refresh_raw(raw, morning)
     roster = next(x for x in r["sleeper"]["rosters"] if x["roster_id"] == me.roster_id)
-    dropped = roster["players"].pop()
+    gone = morning["trade_offers"][0].give[0].key
+    if gone.startswith("pick:"):
+        gone = next(p for p in roster["players"])
+    roster["players"].remove(gone)
     after = main.analyze(r, today=TODAY)
-    assert after["trade_offers"] == [] and after["pick_offers"] == [] and after["upgrade_offers"] == []
-    assert after["offers_pulled"] == len(morning["trade_offers"]) + len(morning["pick_offers"]) \
-        + len(morning["upgrade_offers"])
-    assert dropped not in {p.pid for p in after["me"].players}
-    assert all(f.drop != dropped for f in after["waivers"])
-    render.write_site(after, tmp_path)
-    assert "Your roster changed since this morning" in (tmp_path / "trades.html").read_text()
+    assert after["trade_offers"]
+    assert all(gone not in {a.key for a in i.give} for i in after["trade_offers"])
+    assert gone not in {p.pid for p in after["me"].players}
+    assert all(f.drop != gone for f in after["waivers"])
 
 
 def test_bundle_writes_the_engine_files(report, tmp_path):
@@ -497,7 +589,8 @@ def test_bundle_writes_the_engine_files(report, tmp_path):
     names = zipfile.ZipFile(tmp_path / "engine" / "app.zip").namelist()
     assert "advisor/main.py" in names and "advisor/templates/base.html" in names
     slim = json.loads((tmp_path / "engine" / "raw.json").read_text())
-    assert slim["fixed_offers"] and set(slim["fixed_offers"][0]) == {"partner", "give", "get"}
+    assert slim["ktc_dd"] and slim["rosteraudit"] and slim["values_url"].endswith("/data/values_browser.json")
+    assert "fixed_offers" not in slim
     assert "FullRefresh" in (tmp_path / "engine" / "refresh.js").read_text()
 
 
@@ -561,9 +654,21 @@ def test_a_partners_forced_cut_is_not_value_oscar_gets(report):
     assert nums["league_edge"] == pytest.approx((g.value + cut - m.value) / m.value)
 
 
-def test_spare_pick_deals_turn_several_picks_into_one_better_asset(report):
+def _search(report, fn):
+    from advisor import trades
+    return getattr(trades, fn)(report["teams"], report["me"], report["call"][0], report["league"]["roster_positions"],
+                               report["week_proj"].per_game, report["pick_premium"].multiplier)
+
+
+def test_spare_pick_deals_turn_several_picks_into_one_better_asset(monkeypatch):
     from advisor import config, trades
-    deals = report["pick_offers"]
+    # The sample league only has a spare-pick deal with the three original
+    # sources weighted equally.
+    monkeypatch.setattr(config, "SOURCE_WEIGHTS", {})
+    raw = build()
+    raw["rosteraudit"] = None
+    report = main.analyze(raw, today=TODAY)
+    deals = _search(report, "find_pick_deals")
     assert deals, "sample league should have at least one spare-pick deal"
     for i in deals:
         assert 2 <= len(i.give) <= 3 and len(i.get) == 1
@@ -572,14 +677,13 @@ def test_spare_pick_deals_turn_several_picks_into_one_better_asset(report):
         assert config.TRADE_MIN_EDGE <= i.edge <= config.TRADE_MAX_TRUE_EDGE
         assert i.league_edge <= config.TRADE_MAX_EDGE and i.their_lineup_change >= 0
         assert "fewer rookie" in i.reason
-    assert {i.key for i in deals} <= set(report["trade_log"]["ideas"])
     room = report["pick_room"]
     assert room["normal"] == 3 and room["drafts"] and room["taxi_slots"] == 5
 
 
 def test_pick_upgrades_add_picks_to_a_player_for_a_better_player(report):
     from advisor import config, trades
-    deals = report["upgrade_offers"]
+    deals = _search(report, "find_pick_upgrades")
     assert deals, "sample league should have at least one pick-sweetened upgrade"
     for i in deals:
         players = [a for a in i.give if a.pos]
@@ -593,18 +697,21 @@ def test_pick_upgrades_add_picks_to_a_player_for_a_better_player(report):
         assert "move up to" in i.reason
     mine = [a.key for i in deals for a in i.give + i.get if a.pos]
     assert len(mine) == len(set(mine))  # each player in one offer only
-    others = {i.key for i in report["trade_offers"] + report["pick_offers"]}
-    assert not others & {i.key for i in deals}
-    assert {i.key for i in deals} <= set(report["trade_log"]["ideas"])
 
 
-def test_trades_page_shows_spare_pick_section(report, tmp_path):
+def test_trades_page_is_one_ranked_list(report, tmp_path):
+    from advisor import config, trades
     render.write_site(report, tmp_path)
     page = (tmp_path / "trades.html").read_text()
-    assert "Spare 2nd and 3rd round picks" in page
-    assert page.count('class="btn deny-pick"') == len(report["pick_offers"])
-    assert "Add picks to move up" in page
-    assert page.count('class="btn deny-pick deny-upgrade"') == len(report["upgrade_offers"])
+    assert f"The {config.TRADE_IDEAS} best-value trades you can offer" in page
+    assert page.count('class="card trade offer"') == len(report["trade_offers"])
+    assert page.count(" hidden>") >= max(0, len(report["trade_offers"]) - config.TRADE_IDEAS)
+    for i in report["trade_ideas"]:
+        assert i.partner.team_name in page and trades.KINDS[i.kind] in page
+    assert "Values as of" in page or report["values_updated"] is None
+    assert '<a href="picks.html">1st picks</a> page' in page  # links to the 1st picks page
+    footer = (tmp_path / "index.html").read_text()
+    assert "weighted blend of" in footer and "RosterAudit.com" in footer
 
 
 def test_each_profile_sees_the_site_from_its_own_team(tmp_path, monkeypatch):

@@ -1,31 +1,52 @@
 {% extends "base.html" %}
 {% block body %}
-{% set mine_changed = me.roster_id in changed_rosters %}
-{% if offers_pulled %}<p class="card pad small">{% if mine_changed %}Your roster changed since this morning, so this morning's trade offers were taken down.{% else %}{{ offers_pulled }} of this morning's offers {{ "was" if offers_pulled == 1 else "were" }} taken down because the other team's roster changed since this morning.{% endif %} New ideas come with the next morning build at 6:45 AM. The taken-down offers are on the <a href="log.html">Trade log</a>.</p>{% endif %}
-{% if not trade_ideas %}
-{% if not (is_refresh and offers_pulled) %}
-<p class="lead">{% if call[0] in ("Past deadline", "Offseason") %}{{ call[1] }}{% else %}No trade passes every test today. Each idea has to win you {{ (cfg.TRADE_MIN_EDGE * 100) | int }}% to {{ (cfg.TRADE_MAX_EDGE * 100) | int }}% in consensus value, improve the other team's starting lineup, and fit the {{ call[0] | lower }} call.{% endif %}</p>
-{% endif %}
-{% else %}
-<p class="lead"><span id="offer-count">{{ trade_ideas | length }}</span> offers to send, best first. If you send one and they turn it down, tap <b>They said no</b> and the next best offer takes its place. Each wins you at least {{ (cfg.TRADE_MIN_EDGE * 100) | int }}% in consensus value but looks no more than {{ (cfg.TRADE_MAX_EDGE * 100) | int }}% in your favor at this league's prices, makes the other team's starting lineup better, and fits the <b>{{ call[0] | lower }}</b> call. Send them yourself in the Sleeper app.</p>
+<style>
+.trades { display: grid; gap: 10px; }
+.trade { padding: 12px 14px; display: grid; grid-template-columns: 34px 1fr auto; gap: 4px 12px; align-items: start; }
+.trade .rank { font-size: 20px; font-weight: 700; color: var(--muted); line-height: 1.2; }
+.trade .head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+.trade .gain { text-align: right; }
+.trade .gain .v { font-size: 20px; font-weight: 700; color: var(--good); line-height: 1.2; font-variant-numeric: tabular-nums; }
+.trade .body { grid-column: 2 / 4; }
+.trade .sides { margin: 8px 0 6px; }
+.trade .asset { display: flex; justify-content: space-between; gap: 8px; }
+.trade .asset .muted { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.trade .why { margin-bottom: 4px; }
+@media (max-width: 640px) { .trade .sides { grid-template-columns: 1fr; gap: 6px; } }
+</style>
+{% set closed = call[0] in ("Past deadline", "Offseason") %}
+<p class="lead"><b>The {{ cfg.TRADE_IDEAS }} best-value trades you can offer</b>, ranked by how much consensus value you gain.
+{% if values_updated %}Values as of {{ values_updated | et }}.{% endif %}
+Tap <b>Refresh from Sleeper</b> to rerun the search on the newest values and rosters; the list can change when they do.</p>
+{% if closed %}<p class="card pad small">{{ call[1] }} Sleeper reopens trading after the season, so these are ready to send when it does. Weekly points and the contend / hold / retool call don't apply until then.</p>{% endif %}
+<p class="small muted">Every offer wins you at least {{ (cfg.TRADE_MIN_EDGE * 100) | int }}% in value, looks no more than {{ (cfg.TRADE_MAX_EDGE * 100) | int }}% in your favor at this league's prices so it has a real chance of being accepted, and each team shows up at most {{ cfg.TRADE_IDEAS_PER_PARTNER }} times. If they turn one down, tap <b>They said no</b> and the next best takes its place. Send them yourself in the Sleeper app.</p>
 <p class="small muted" id="hidden-note" hidden></p>
+{% if not trade_offers %}
+<p class="card pad">No trade passes the value rules today. Each has to win you {{ (cfg.TRADE_MIN_EDGE * 100) | int }}% to {{ (cfg.TRADE_MAX_EDGE * 100) | int }}% in value at league prices{% if not closed %} and fit the {{ call[0] | lower }} call{% endif %}.</p>
+{% endif %}
+<div class="trades">
 {% for i in trade_offers %}
-<div class="card idea offer" data-key="{{ i.key }}" data-assets="{% for a in i.give + i.get %}{{ a.key }} {% endfor %}"{% if loop.index > cfg.TRADE_IDEAS %} hidden{% endif %}>
-  <div class="idea-head"><b><span class="num">{{ loop.index }}</span>. To {{ i.partner.team_name }}</b>{% if i.partner.team_name != i.partner.owner %} <span class="muted small">{{ i.partner.owner }}</span>{% endif %}
-    <span class="pill good">+{{ (i.edge * 100) | round(1) }}% value</span></div>
-  <div class="sides">
-    <div><div class="k">You give</div>{% for a in i.give %}<div>{{ a.label }} <span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
-    <div><div class="k">You get</div>{% for a in i.get %}<div>{{ a.label }} <span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
+{% set gain_pct = (i.edge * 100) | round(1) %}
+<div class="card trade offer" data-key="{{ i.key }}" data-assets="{% for a in i.give + i.get %}{{ a.key }} {% endfor %}"{% if loop.index > cfg.TRADE_IDEAS %} hidden{% endif %}>
+  <div class="rank num">{{ loop.index }}</div>
+  <div class="head"><b>{{ i.partner.team_name }}</b>{% if i.partner.team_name != i.partner.owner %}<span class="muted small">{{ i.partner.owner }}</span>{% endif %}
+    <span class="pill">{{ KINDS.get(i.kind, "Trade") }}</span></div>
+  <div class="gain"><div class="v">+{{ i.gain | num }}</div><div class="muted small">+{{ gain_pct }}% value</div></div>
+  <div class="body">
+    <div class="sides">
+      <div><div class="k">You give · {{ i.give_value | num }}</div>{% for a in i.give %}<div class="asset"><span>{{ a.label }}</span><span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
+      <div><div class="k">You get · {{ i.get_value | num }}</div>{% for a in i.get %}<div class="asset"><span>{{ a.label }}</span><span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
+    </div>
+    <div class="small why">{{ i.reason }}{% if not closed and (i.kind != "picks" or i.get[0].pos) %} Your weekly points {{ "rise" if i.my_points_change >= 0 else "drop" }} {{ i.my_points_change | abs | num(1) }}.{% endif %}
+      {% for t in i.tags if t != "uses your picks" %}<span class="pill">{{ t }}</span> {% endfor %}</div>
+    {% if (i.league_edge - i.edge) | abs > 0.005 %}<div class="muted small">At this league's prices for 1sts it looks {{ "+" if i.league_edge >= 0 else "" }}{{ (i.league_edge * 100) | round(1) }}% for you.</div>{% endif %}
+    {% set lr = log_by_key.get(i.key) %}
+    <div class="idea-foot"><span class="muted small">{% if lr and lr.entry.days_recommended > 1 %}Suggested {{ lr.entry.days_recommended }} days since {{ lr.entry.first_seen | day }}.{% elif lr %}New today.{% else %}Backup offer.{% endif %}</span>
+      <button class="btn deny" data-key="{{ i.key }}">They said no</button></div>
   </div>
-  <div class="small">{{ i.reason }}
-    Your weekly points {{ "rise" if i.my_points_change >= 0 else "drop" }} {{ i.my_points_change | abs | num(1) }}.
-    {% for t in i.tags %}<span class="pill">{{ t }}</span> {% endfor %}</div>
-  <div class="muted small">Package value {{ i.give_value | num }} given for {{ i.get_value | num }}.{% if (i.league_edge - i.edge) | abs > 0.005 %} At league prices for 1sts it looks like {{ "+" if i.league_edge >= 0 else "" }}{{ (i.league_edge * 100) | round(1) }}% for you.{% endif %}</div>
-  {% set lr = log_by_key.get(i.key) %}
-  <div class="idea-foot"><span class="muted small">{% if lr and lr.entry.days_recommended > 1 %}Suggested {{ lr.entry.days_recommended }} days since {{ lr.entry.first_seen | day }}.{% elif lr %}New today.{% else %}Backup offer.{% endif %}</span>
-    <button class="btn deny" data-key="{{ i.key }}">They said no</button></div>
 </div>
 {% endfor %}
+</div>
 <script>
 (function () {
   const LIMIT = {{ cfg.TRADE_IDEAS }};
@@ -39,77 +60,21 @@
       card.hidden = shown > LIMIT;
       card.querySelector(".num").textContent = shown;
     });
-    document.getElementById("offer-count").textContent = Math.min(shown, LIMIT);
     const note = document.getElementById("hidden-note");
     note.hidden = !hidden && !gone;
     note.innerHTML = (hidden ? hidden + (hidden === 1 ? " offer they turned down is" : " offers they turned down are") +
       ' hidden. Undo it on the <a href="log.html">Trade log</a>. ' : "") +
-      (gone ? gone + (gone === 1 ? " offer is" : " offers are") + " hidden because a player or pick in it has moved." : "");
+      (gone ? gone + (gone === 1 ? " offer is" : " offers are") + " hidden because a player or pick in it has moved. Refresh to search again." : "");
   }
   document.querySelectorAll("button.deny").forEach((b) => b.addEventListener("click", () => { Denied.add(b.dataset.key); apply(); }));
   apply();
 })();
 </script>
-{% endif %}
-{% set room = pick_room %}
-<h2>Spare 2nd and 3rd round picks</h2>
-<div class="card pad">
-  <p class="small">{% for d in room.drafts %}<b>{{ d.year }}:</b> {{ d.total }} pick{{ "" if d.total == 1 else "s" }} ({% for n in d.by_round %}{% if n %}{{ n }} {{ loop.index | ordinal }}{% if not loop.last %}, {% endif %}{% endif %}{% endfor %}){% if not loop.last %} · {% endif %}{% endfor %}. A team normally has {{ room.normal }} a year.
-  Your taxi squad has {{ room.taxi_slots }} spots{% if room.taxi_staying %} and {{ room.taxi_staying | length }} of today's taxi players can stay there next season ({{ room.taxi_staying | join(", ") }}){% endif %}, so {{ room.taxi_open_next_year }} rookie{{ "" if room.taxi_open_next_year == 1 else "s" }} fit there next year and the rest need a bench spot.</p>
-{% if pick_offers %}
-  <p class="small muted">These offers trade 2 or 3 of your 2nds and 3rds for one better player or pick, so fewer rookies compete for spots. Each follows the same value rules as the offers above. The other team gives up a bench player or a pick, so their starting lineup doesn't change.</p>
-{% else %}
-  <p class="small muted">No offer turns your 2nds and 3rds into one better player or pick today within the value rules.</p>
-{% endif %}
+<h2>How the list is built</h2>
+<div class="card pad small">
+  <p>Three searches feed one ranking: <b>{{ KINDS.lineup }}</b> (players and picks for players that make their starting lineup better{% if not closed %} and fit your {{ call[0] | lower }} call{% endif %}), <b>{{ KINDS.picks }}</b> (2 or 3 of your 2nds and 3rds for one better player or pick) and <b>{{ KINDS.upgrade }}</b> (up to {{ cfg.PICK_UPGRADE_MAX_PICKS }} of those picks added to one of your players for a better RB, WR or TE). The offers that gain you the most value come first.</p>
+  <p class="muted">Values are the weighted blend shown at the bottom of the page. In a package the best piece counts fully and each extra piece a bit less ({{ (cfg.PACKAGE_WEIGHTS[1] * 100) | int }}%, then {{ (cfg.PACKAGE_WEIGHTS[2] * 100) | int }}%), so two mid players don't equal one star. When a deal adds players to a full roster, the cheapest bench player who has to be cut counts against that side.{% if "picks.html" in PAGES | map("first") %} What this league pays for 1sts is on the <a href="picks.html">1st picks</a> page.{% endif %}</p>
+  {% set room = pick_room %}
+  <p class="muted">Your picks: {% for d in room.drafts %}{% set parts = [] %}{% for n in d.by_round %}{% if n %}{% set _ = parts.append(n ~ " " ~ (loop.index | ordinal)) %}{% endif %}{% endfor %}<b>{{ d.year }}</b> {{ d.total }} ({{ parts | join(", ") }}){% if not loop.last %} · {% endif %}{% endfor %}. A team normally has {{ room.normal }} a year; your taxi squad fits {{ room.taxi_open_next_year }} rookie{{ "" if room.taxi_open_next_year == 1 else "s" }} next year.</p>
 </div>
-{% for i in pick_offers %}
-<div class="card idea pick-offer" data-key="{{ i.key }}" data-assets="{% for a in i.give + i.get %}{{ a.key }} {% endfor %}">
-  <div class="idea-head"><b>To {{ i.partner.team_name }}</b>{% if i.partner.team_name != i.partner.owner %} <span class="muted small">{{ i.partner.owner }}</span>{% endif %}
-    <span class="pill good">+{{ (i.edge * 100) | round(1) }}% value</span></div>
-  <div class="sides">
-    <div><div class="k">You give</div>{% for a in i.give %}<div>{{ a.label }} <span class="muted small">pick · {{ a.value | num }}</span></div>{% endfor %}</div>
-    <div><div class="k">You get</div>{% for a in i.get %}<div>{{ a.label }} <span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
-  </div>
-  <div class="small">{{ i.reason }}{% if i.get[0].pos %} Your weekly points {{ "rise" if i.my_points_change >= 0 else "drop" }} {{ i.my_points_change | abs | num(1) }}.{% endif %}
-    {% for t in i.tags if t != "uses your picks" %}<span class="pill">{{ t }}</span> {% endfor %}</div>
-  <div class="muted small">Package value {{ i.give_value | num }} given for {{ i.get_value | num }}.</div>
-  <div class="idea-foot"><span></span><button class="btn deny-pick" data-key="{{ i.key }}">They said no</button></div>
-</div>
-{% endfor %}
-<h3>Add picks to move up</h3>
-<div class="card pad">
-{% if upgrade_offers %}
-  <p class="small muted">These offers add up to {{ cfg.PICK_UPGRADE_MAX_PICKS }} of your 2nds and 3rds to one of your players to get a better RB, WR or TE (sometimes with a second player thrown in), so picks you won't have room for turn into player value. The best player you get is worth at least {{ (cfg.PICK_UPGRADE_STEP * 100) | int }}% more than the one you give. These are strictly value calls: each follows the same value rules as the offers above, but the other team's lineup may get worse and the {{ call[0] | lower }} call isn't applied.</p>
-{% else %}
-  <p class="small muted">No offer adds your 2nds and 3rds to one of your players for a better RB, WR or TE today within the value rules.</p>
-{% endif %}
-</div>
-{% for i in upgrade_offers %}
-<div class="card idea pick-offer" data-key="{{ i.key }}" data-assets="{% for a in i.give + i.get %}{{ a.key }} {% endfor %}">
-  <div class="idea-head"><b>To {{ i.partner.team_name }}</b>{% if i.partner.team_name != i.partner.owner %} <span class="muted small">{{ i.partner.owner }}</span>{% endif %}
-    <span class="pill good">+{{ (i.edge * 100) | round(1) }}% value</span></div>
-  <div class="sides">
-    <div><div class="k">You give</div>{% for a in i.give %}<div>{{ a.label }} <span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
-    <div><div class="k">You get</div>{% for a in i.get %}<div>{{ a.label }} <span class="muted small">{{ a.pos or "pick" }} · {{ a.value | num }}</span></div>{% endfor %}</div>
-  </div>
-  <div class="small">{{ i.reason }} Your weekly points {{ "rise" if i.my_points_change >= 0 else "drop" }} {{ i.my_points_change | abs | num(1) }}.
-    {% for t in i.tags if t != "uses your picks" %}<span class="pill">{{ t }}</span> {% endfor %}</div>
-  <div class="muted small">Package value {{ i.give_value | num }} given for {{ i.get_value | num }}.{% if (i.league_edge - i.edge) | abs > 0.005 %} At league prices for 1sts it looks like {{ "+" if i.league_edge >= 0 else "" }}{{ (i.league_edge * 100) | round(1) }}% for you.{% endif %}</div>
-  <div class="idea-foot"><span></span><button class="btn deny-pick deny-upgrade" data-key="{{ i.key }}">They said no</button></div>
-</div>
-{% endfor %}
-<script>
-(function () {
-  function apply() {
-    const d = Denied.all(), moved = Live.movedKeys();
-    document.querySelectorAll(".pick-offer").forEach((card) => {
-      card.hidden = !!d[card.dataset.key] || card.dataset.assets.trim().split(" ").some((k) => moved.has(k));
-    });
-  }
-  document.querySelectorAll("button.deny-pick").forEach((b) => b.addEventListener("click", () => { Denied.add(b.dataset.key); apply(); }));
-  apply();
-})();
-</script>
-<p class="small">What this league pays for 1st-round picks, trade by trade and team by team, is on the <a href="picks.html">1sts</a> page.</p>
-<p class="muted small">In a package the best piece counts fully and each next piece counts {{ (cfg.PACKAGE_WEIGHTS[1] * 100) | int }}%, then {{ (cfg.PACKAGE_WEIGHTS[2] * 100) | int }}%, so two mid players don't equal one star. When a deal adds players to a full roster, the cheapest bench player who has to be cut counts against that side. "Weekly points" uses Sleeper's rest-of-season projections.</p>
 {% endblock %}

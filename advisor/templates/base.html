@@ -183,7 +183,7 @@ window.Live = (function () {
 {% block body %}{% endblock %}
 </div></main>
 <footer><div class="wrap">
-  Player values are the average of {{ sources | join(", ") }}, each rescaled to the same 0 to 10,000 curve.
+  Player values are a weighted blend of {% for s in sources %}{{ s }} ({{ source_shares.get(s, 0) }}%){{ ", " if not loop.last }}{% endfor %}, each rescaled to the same 0 to 10,000 curve{% if values_at %}, as of {{ values_at }}{% endif %}.{% if "RosterAudit" in sources %} RosterAudit values by <a href="https://rosteraudit.com">RosterAudit.com</a>.{% endif %}
   {% for name, reason in consensus.dropped %}<br>Left out today: {{ name }} ({{ reason }}).{% endfor %}
 </div></footer>
 <script>
@@ -259,7 +259,7 @@ window.Live = (function () {
     });
     banner.innerHTML = "<div><b>" + head + "</b> Since this morning's build:</div>" +
       (lines.length ? lines.map((l) => "<div>" + l + "</div>").join("") : "<div>Only other teams' waiver moves.</div>") +
-      (Live.REFRESHED ? '<div class="muted">Every page uses these rosters. Trade offers from this morning stay unless a roster in them changed.</div>'
+      (Live.REFRESHED ? '<div class="muted">Every page uses these rosters, and trade offers were searched again on them with the newest values.</div>'
         : mine ? '<div class="muted">Offers that use players who moved are hidden. Lineup advice and new trade ideas catch up at the next morning refresh.</div>' : "");
   });
 })();

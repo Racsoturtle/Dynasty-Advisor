@@ -22,6 +22,7 @@ class SourceResult:
     curve: list = field(default_factory=list)
     unmatched: list = field(default_factory=list)
     extra: dict = field(default_factory=dict)  # sleeper id -> source-specific fields
+    via: str = ""  # who republished the numbers, when not the source itself
 
     def finish(self):
         self.curve.sort(reverse=True)
