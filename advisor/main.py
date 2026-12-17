@@ -137,9 +137,11 @@ def analyze(raw, today=None, profile=None):
     for label, keys, parse in parsers:
         keys, parse = (keys, parse) if isinstance(keys, tuple) else ((keys,), (parse,))
         why = []
-        for key, fn in zip(keys, parse):
+        for n, (key, fn) in enumerate(zip(keys, parse)):
             if raw.get(key) is None:
-                why.append(errors.get(key, "download failed"))
+                # A missing stand-in (Dynasty Daddy for KTC) only adds its own error.
+                if n == 0 or key in errors:
+                    why.append(errors.get(key, "download failed"))
                 continue
             try:
                 results.append(fn(raw[key]))
