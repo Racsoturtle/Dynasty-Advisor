@@ -151,6 +151,20 @@ def build(weeks_played=4, seed=7):
                         ("2027 Mid 2nd", 2100), ("2028 Mid 1st", 4500)):
         ktc.append({"playerName": name, "playerID": 0, "position": "RDP", "oneQBValues": {"value": value}})
 
+    # KTC's values as Dynasty Daddy republishes them (used when KTC's page fails).
+    ktc_dd = []
+    for value, sid, v, idr in ranked[:500]:
+        ktc_dd.append({"sleeper_id": sid, "full_name": v["player"], "position": v["pos"],
+                       "trade_value": min(9999, round(value * rng.uniform(0.85, 1.15))),
+                       "date": "2026-10-05T08:01:56.226Z"})
+    for name, value in (("2027 Early 1st", 6000), ("2027 Mid 1st", 4800), ("2027 Late 1st", 3900),
+                        ("2027 Mid 2nd", 2100), ("2028 Mid 1st", 4500)):
+        ktc_dd.append({"sleeper_id": None, "full_name": name, "position": "PI", "trade_value": value,
+                       "date": "2026-10-05T08:01:56.226Z"})
+
+    # RosterAudit: sleeper id -> 1QB value, no picks.
+    rosteraudit = {sid: round(value * 0.9 * rng.uniform(0.85, 1.15)) for value, sid, v, idr in ranked[:600]}
+
     week = weeks_played + 1
     bye = set(nfl[:2])
     week_rows, season_rows = [], []
@@ -217,6 +231,7 @@ def build(weeks_played=4, seed=7):
         "traded_picks": traded, "state": {"season": SEASON, "season_type": "regular", "week": weeks_played + 1},
         "matchups": matchups,
     }
-    return {"sleeper": sleeper, "fantasycalc": fc, "ktc": ktc, "dp_values": dp_values, "dp_ids": dp_ids,
+    return {"sleeper": sleeper, "fantasycalc": fc, "ktc": ktc, "ktc_dd": ktc_dd, "rosteraudit": rosteraudit,
+            "dp_values": dp_values, "dp_ids": dp_ids,
             "sleeper_week_proj": week_rows, "sleeper_season_proj": season_rows, "fp_week": fp_pages,
             "league_trades": league_trades, "trade_prices": prices}

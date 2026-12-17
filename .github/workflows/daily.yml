@@ -101,16 +101,20 @@ jobs:
       - name: Pull league and values, build site
         env:
           GITHUB_TOKEN: ${{ github.token }}  # reads DynastyProcess's file history and "Denied" issues
-        run: python -m advisor.main --out site --snapshot snapshot --log logbook/trade_log.json
+        run: python -m advisor.main --out site --snapshot snapshot --log logbook/trade_log.json --values logbook/values.json
       - name: Add the in-browser engine the Refresh button runs
         run: python tools/build_engine.py site
-      - name: Save the trade log
+      - name: Save the trade log and player values
         run: |
           cd logbook
-          git add trade_log*.json
+          git add trade_log*.json values*.json
           if ! git diff --cached --quiet; then
             git -c user.name="dynasty-advisor" -c user.email="actions@users.noreply.github.com" commit -qm "Trade log $(TZ=America/New_York date '+%Y-%m-%d %H:%M')"
-            git push -q origin data
+            # The value refresh workflow also writes to this branch.
+            for i in 1 2 3 4; do
+              git push -q origin data && break
+              git -c user.name="dynasty-advisor" -c user.email="actions@users.noreply.github.com" pull -q --rebase origin data
+            done
           fi
       - name: Keep today's raw data for debugging
         if: always()

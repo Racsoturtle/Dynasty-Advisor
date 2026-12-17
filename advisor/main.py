@@ -16,22 +16,26 @@ from zoneinfo import ZoneInfo
 
 from . import (config, consensus, github, history, lineup, odds, projections, render, sleeper, summary, teams,
                tradelog, trades, waivers)
-from . import bundle
-from .sources import dynastyprocess, fantasycalc, ktc
+from . import bundle, values
+from .sources import dynastydaddy, dynastyprocess, fantasycalc, ktc, rosteraudit
 from .sources.common import NameIndex
 
 
-def collect_live():
+def collect_live(values_cache=None):
+    """Everything the analysis reads. Player values come from `values_cache`
+    (values.json from the data branch), downloading again only the sources
+    whose copy there is older than values.MIN_AGE; the updated cache is
+    returned in raw["values_cache"]."""
     fetched_at = datetime.now(timezone.utc)
     league = sleeper.fetch(config.LEAGUE_ID)
     # The page's Refresh button shows Sleeper moves made after this moment.
     raw = {"sleeper": league.__dict__, "fetched_at": fetched_at.isoformat()}
     season = league.league["season"]
     week = sleeper.lineup_week(league.league, league.state)
+    cache, value_errors = values.refresh(values_cache, league.players)
+    values.into_raw(raw, cache, value_errors)
+    raw["values_cache"] = cache
     fetchers = [
-        ("fantasycalc", fantasycalc.fetch),
-        ("ktc", ktc.fetch),
-        ("dp_values", dynastyprocess.fetch_values),
         ("dp_ids", dynastyprocess.fetch_ids),
         ("league_trades", lambda: sleeper.fetch_trades(config.LEAGUE_ID, config.HISTORY_SEASONS)),
     ]
@@ -72,6 +76,8 @@ def save_snapshot(raw, folder):
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     for name, payload in raw.items():
+        if name == "values_cache":
+            continue
         if name in ("dp_values", "dp_ids") and payload:
             with open(folder / f"{name}.csv", "w", newline="") as f:
                 w = csv.DictWriter(f, fieldnames=list(payload[0].keys()))
@@ -107,21 +113,42 @@ def analyze(raw, today=None, profile=None):
     if raw.get("dp_ids"):
         fp_ids, ktc_ids = dynastyprocess.id_maps(raw["dp_ids"])
 
+    values_at = raw.get("values_at") or {}
+
+    def fetched(key):
+        """The day a source was downloaded (today for an old snapshot)."""
+        at = values_at.get(key)
+        return datetime.fromisoformat(at).astimezone(ZoneInfo("America/New_York")).date() if at else today
+
+    def ktc_direct(p):
+        result = ktc.parse(p, names, ktc_ids, fetched("ktc"))
+        if not result.curve:
+            raise ValueError("its page had no player values")
+        return result
+
     results, failures = [], []
     parsers = (
-        ("FantasyCalc", "fantasycalc", lambda p: fantasycalc.parse(p, names, today)),
-        ("KeepTradeCut", "ktc", lambda p: ktc.parse(p, names, ktc_ids, today)),
+        ("FantasyCalc", "fantasycalc", lambda p: fantasycalc.parse(p, names, fetched("fantasycalc"))),
+        # KTC's own page first; Dynasty Daddy's copy of KTC's values when it fails.
+        ("KeepTradeCut", ("ktc", "ktc_dd"), (ktc_direct, lambda p: dynastydaddy.parse(p, names, fetched("ktc_dd")))),
         ("FantasyPros (via DynastyProcess)", "dp_values", lambda p: dynastyprocess.parse(p, names, fp_ids)),
+        ("RosterAudit", "rosteraudit", lambda p: rosteraudit.parse(p, fetched("rosteraudit"))),
     )
-    for label, key, parse in parsers:
-        if raw.get(key) is None:
-            failures.append((label, errors.get(key, "download failed")))
-            continue
-        try:
-            results.append(parse(raw[key]))
-        except Exception as exc:
-            traceback.print_exc()
-            failures.append((label, f"couldn't read it: {exc}"))
+    for label, keys, parse in parsers:
+        keys, parse = (keys, parse) if isinstance(keys, tuple) else ((keys,), (parse,))
+        why = []
+        for key, fn in zip(keys, parse):
+            if raw.get(key) is None:
+                why.append(errors.get(key, "download failed"))
+                continue
+            try:
+                results.append(fn(raw[key]))
+                break
+            except Exception as exc:
+                traceback.print_exc()
+                why.append(f"couldn't read it: {exc}")
+        else:
+            failures.append((label, "; ".join(dict.fromkeys(why))))
 
     cons = consensus.build(results, failures, today)
     league_teams = teams.build(data, cons)
@@ -168,16 +195,15 @@ def analyze(raw, today=None, profile=None):
         "waivers": waivers.find(data, my_roster, me, advice, week_proj, cons),
         # Set when the page's Refresh button reran this in the browser on
         # this morning's downloads plus fresh Sleeper rosters.
-        "is_refresh": raw.get("fixed_offers") is not None,
+        "is_refresh": raw.get("refreshed") is True,
         "morning_fetched_at": datetime.fromisoformat(raw["morning_fetched_at"])
         if raw.get("morning_fetched_at") else None,
-        "changed_rosters": set(),
-        "offers_pulled": 0,
+        "values_updated": _when(raw.get("values_updated")),
     }
     call = report["call"][0]
     roster_positions = data.league.get("roster_positions", [])
     report["trade_prices"] = dict(raw.get("trade_prices") or {})
-    if raw.get("fixed_offers") is not None:
+    if report["is_refresh"]:
         # The in-browser refresh can't reach the sources' history, but trades
         # made since the morning build happened on today's values.
         report["trade_prices"].update(history.price_now(raw.get("league_trades") or [], cons.used,
@@ -189,44 +215,17 @@ def analyze(raw, today=None, profile=None):
     if denied is None:
         denied = {k: e.get("issue") for k, e in ((raw.get("trade_log") or {}).get("ideas") or {}).items()
                   if e.get("denied")}
-    # Backups beyond the top ideas stay hidden on the Trades page until offers
-    # above them are marked "They said no" in the browser.
-    pulled = set()
-    if report["is_refresh"]:
-        # The in-browser refresh: keep this morning's offers rather than search
-        # again, minus any whose rosters have changed since.
-        report["changed_rosters"] = changed_rosters(raw.get("baseline") or {}, data)
-        report["trade_offers"] = trades.keep_offers(
-            raw["fixed_offers"], league_teams, me, call, roster_positions, week_proj.per_game,
-            premium.multiplier, report["changed_rosters"])
-        report["pick_offers"] = trades.label_pick_deals(trades.keep_offers(
-            raw.get("fixed_pick_offers") or [], league_teams, me, call, roster_positions, week_proj.per_game,
-            premium.multiplier, report["changed_rosters"]))
-        report["upgrade_offers"] = trades.label_pick_upgrades(trades.keep_offers(
-            raw.get("fixed_upgrade_offers") or [], league_teams, me, call, roster_positions, week_proj.per_game,
-            premium.multiplier, report["changed_rosters"]))
-        kept = {i.key for i in report["trade_offers"] + report["pick_offers"] + report["upgrade_offers"]}
-        pulled = {trades.idea_key(o["partner"], o["give"], o["get"])
-                  for o in raw["fixed_offers"] + (raw.get("fixed_pick_offers") or [])
-                  + (raw.get("fixed_upgrade_offers") or [])} - kept
-        report["offers_pulled"] = len(pulled)
-    else:
-        report["trade_offers"] = trades.find(league_teams, me, call, roster_positions, week_proj.per_game,
-                                             premium.multiplier, exclude=set(denied),
-                                             limit=config.TRADE_IDEAS + config.TRADE_BACKUPS) \
-            if call not in ("Past deadline", "Offseason") else []
-        report["pick_offers"] = trades.find_pick_deals(
-            league_teams, me, call, roster_positions, week_proj.per_game, premium.multiplier,
-            exclude=set(denied) | {i.key for i in report["trade_offers"]}) \
-            if call not in ("Past deadline", "Offseason") else []
-        report["upgrade_offers"] = trades.find_pick_upgrades(
-            league_teams, me, call, roster_positions, week_proj.per_game, premium.multiplier,
-            exclude=set(denied) | {i.key for i in report["trade_offers"] + report["pick_offers"]}) \
-            if call not in ("Past deadline", "Offseason") else []
+    # One list of the best-value offers, searched again on every build and
+    # every in-browser refresh, so new values or rosters can change it.
+    # Backups beyond the top TRADE_IDEAS stay hidden on the Trades page
+    # until offers above them are marked "They said no" in the browser.
+    # After the deadline the offers are for when trading reopens.
+    report["trade_offers"] = trades.best(league_teams, me, call, roster_positions, week_proj.per_game,
+                                         premium.multiplier, exclude=set(denied))
     report["trade_ideas"] = report["trade_offers"][:config.TRADE_IDEAS]
     report["trade_log"], report["log_rows"] = tradelog.update(
-        raw.get("trade_log"), today, report["trade_ideas"] + report["pick_offers"] + report["upgrade_offers"], league_teams, me, roster_positions,
-        week_proj.per_game, premium.multiplier, raw.get("denied"), pulled)
+        raw.get("trade_log"), today, report["trade_ideas"], league_teams, me, roster_positions,
+        week_proj.per_game, premium.multiplier, raw.get("denied"))
     report["checker"] = trades.checker_data(league_teams, me, call, roster_positions, week_proj.per_game,
                                             premium.multiplier)
     report["pick_room"] = trades.pick_room(me, data.league, data.players, data.league.get("season"))
@@ -234,26 +233,8 @@ def analyze(raw, today=None, profile=None):
     return report
 
 
-def changed_rosters(baseline, data):
-    """Roster ids whose players or draft picks differ from `baseline`
-    ({"rosters": [...], "traded_picks": [...]} as of the morning build)."""
-    if not baseline:
-        return set()
-
-    def players(rosters):
-        return {r["roster_id"]: set(r.get("players") or []) for r in rosters}
-
-    def picks(traded):
-        out = {}
-        for p in traded:
-            out.setdefault(p["owner_id"], set()).add((str(p["season"]), p["round"], p["roster_id"]))
-            out.setdefault(p["previous_owner_id"], set()).add(("gave", str(p["season"]), p["round"], p["roster_id"]))
-        return out
-
-    before, now = players(baseline.get("rosters") or []), players(data.rosters)
-    pb, pn = picks(baseline.get("traded_picks") or []), picks(data.traded_picks)
-    return {rid for rid in set(before) | set(now) if before.get(rid) != now.get(rid)} | \
-           {rid for rid in set(pb) | set(pn) if pb.get(rid, set()) != pn.get(rid, set())}
+def _when(iso):
+    return datetime.fromisoformat(iso) if iso else None
 
 
 def _find_me(data, league_teams, username, owner_id=None):
@@ -287,10 +268,14 @@ def main():
     ap.add_argument("--offline")
     ap.add_argument("--snapshot")
     ap.add_argument("--log", help="trade log JSON file, read and then updated in place")
+    ap.add_argument("--values", help="values.json cache of value downloads, read and then updated in place")
     args = ap.parse_args()
 
-    raw = load_snapshot(args.offline) if args.offline else collect_live()
+    raw = load_snapshot(args.offline) if args.offline else collect_live(values.load(args.values) if args.values else None)
     raw.pop("trade_log", None)
+    if args.values and raw.get("values_cache"):
+        values.save(raw["values_cache"], args.values)
+    raw.pop("values_cache", None)
     if args.snapshot:
         save_snapshot(raw, args.snapshot)
     today = datetime.now(ZoneInfo("America/New_York")).date()

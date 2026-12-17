@@ -2,17 +2,18 @@
 
 The Refresh button loads Python in the browser (Pyodide), unpacks this
 package from engine/app.zip, pulls fresh rosters, matchups and picks from
-Sleeper, and reruns `main.analyze` on this morning's downloads of everything
-else (values, projections, trade history). It keeps this morning's trade
-offers rather than searching again. engine/raw.json is that morning data,
-trimmed to the fields the analysis reads.
+Sleeper and the newest player values from values.json on the data branch,
+and reruns `main.analyze` on that plus this morning's downloads of
+everything else (projections, trade history), searching for trade offers
+again. engine/raw.json is that morning data, trimmed to the fields the
+analysis reads.
 """
 
 import json
 import zipfile
 from pathlib import Path
 
-from . import history
+from . import config, history, values
 
 PKG = Path(__file__).parent
 SKILL_POS = ("QB", "RB", "WR", "TE", "K", "DEF")
@@ -58,13 +59,17 @@ def slim(raw, report):
         "owner_id": report["me"].owner_id,
         "sleeper": {**s, "players": players},
         "fetched_at": raw.get("fetched_at"),
-        "fantasycalc": [{"player": {k: r["player"].get(k) for k in ("id", "name", "sleeperId", "position")},
-                         "value": r.get("value"), "redraftValue": r.get("redraftValue"), "trend30Day": r.get("trend30Day")}
-                        for r in raw.get("fantasycalc") or []] if raw.get("fantasycalc") is not None else None,
+        "fantasycalc": values.slim_fantasycalc(raw["fantasycalc"]) if raw.get("fantasycalc") is not None else None,
         "ktc": [{"playerName": r.get("playerName"), "playerID": r.get("playerID"), "position": r.get("position"),
                  "oneQBValues": {"value": (r.get("oneQBValues") or {}).get("value")}}
                 for r in raw.get("ktc") or []] if raw.get("ktc") is not None else None,
+        "ktc_dd": raw.get("ktc_dd"),
         "dp_values": raw.get("dp_values"),
+        "rosteraudit": raw.get("rosteraudit"),
+        "values_at": raw.get("values_at") or {},
+        "values_updated": raw.get("values_updated"),
+        # Where the Refresh button reads the newest values (GitHub serves it to any page).
+        "values_url": f"https://raw.githubusercontent.com/{config.GITHUB_REPO}/data/values_browser.json",
         "dp_ids": [{k: r.get(k) for k in ("sleeper_id", "fantasypros_id", "ktc_id")}
                    for r in raw.get("dp_ids") or [] if r.get("sleeper_id") not in (None, "", "NA")]
         if raw.get("dp_ids") is not None else None,
@@ -77,11 +82,5 @@ def slim(raw, report):
         "trade_log": report.get("trade_log"),
         "denied": raw.get("denied"),
         "errors": raw.get("errors") or {},
-        "fixed_offers": [{"partner": i.partner.roster_id, "give": [a.key for a in i.give], "get": [a.key for a in i.get]}
-                         for i in report["trade_offers"]],
-        "fixed_pick_offers": [{"partner": i.partner.roster_id, "give": [a.key for a in i.give],
-                               "get": [a.key for a in i.get]} for i in report.get("pick_offers") or []],
-        "fixed_upgrade_offers": [{"partner": i.partner.roster_id, "give": [a.key for a in i.give],
-                                  "get": [a.key for a in i.get]} for i in report.get("upgrade_offers") or []],
     }
     return out

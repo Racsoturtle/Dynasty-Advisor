@@ -28,6 +28,25 @@ NUM_TEAMS = 16
 NUM_QBS = 1
 PPR = 1
 
+# How much each value source counts in the blend. Picked for reliability and
+# how widely each is used (a trade partner is likelier to accept a deal that
+# looks fair on the sites they check):
+#   KeepTradeCut: the most used dynasty values, crowdsourced from millions of
+#     keep/trade/cut votes; what most leaguemates look at.
+#   FantasyCalc: values fitted to real trades in this exact format (16 teams,
+#     1QB, full PPR); the other most used trade calculator.
+#   FantasyPros: the consensus of dozens of expert rankers (via DynastyProcess).
+#   RosterAudit: an Elo engine on real Sleeper trades. Newer and less used, so
+#     it counts less; no pick values.
+# A source that is missing today drops out and the rest are scaled up.
+SOURCE_WEIGHTS = {
+    "KeepTradeCut": 0.30,
+    "FantasyCalc": 0.30,
+    "FantasyPros (via DynastyProcess)": 0.25,
+    "RosterAudit": 0.15,
+}
+SOURCE_WEIGHT_OTHER = 0.10
+
 # A source whose data is older than this is left out of the consensus.
 STALE_DAYS = 14
 
@@ -66,6 +85,7 @@ TRADE_POOL = 14  # most valuable assets per side considered in each search
 TRADE_IDEAS = 10
 TRADE_BACKUPS = 15  # held back on the page to fill in for offers marked "They said no"
 TRADE_IDEAS_PER_PARTNER = 2
+TRADE_ASSET_REPEATS = 3  # most offers one of Oscar's players or picks may appear in
 TRADE_MIN_ASSET = 300  # assets below this value don't move a trade
 HOLD_MAX_POINTS_LOSS = 3.0  # weekly points a Hold trade may cost
 HOLD_PICKS_FOR_AGE = 25.5  # on Hold, picks only buy players this young or younger
