@@ -106,7 +106,7 @@ def test_ktc_empty_players_array_is_an_error():
 
 def test_missing_source_warns_on_every_page(tmp_path):
     raw = build()
-    raw["ktc"] = None
+    raw["ktc"] = raw["ktc_dd"] = None  # KTC's page and Dynasty Daddy's copy both missing
     raw.setdefault("errors", {})["ktc"] = "ValueError: blocked"
     rep = main.analyze(raw, today=TODAY)
     assert [n for n, _ in rep["consensus"].dropped] == ["KeepTradeCut"]
