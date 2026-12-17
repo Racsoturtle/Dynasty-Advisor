@@ -20,9 +20,31 @@ window.FullRefresh = async function (status) {
   const [league, state, rosters, users, tradedPicks] = await Promise.all([
     sleeper("/league/" + LEAGUE), sleeper("/state/nfl"), sleeper("/league/" + LEAGUE + "/rosters"),
     sleeper("/league/" + LEAGUE + "/users"), sleeper("/league/" + LEAGUE + "/traded_picks")]);
-  const lastWeek = Number((league.settings || {}).playoff_week_start || 15) - 1;
+  // Same weeks as sleeper.last_playoff_week: the regular season plus one week per playoff round.
+  const set = league.settings || {};
+  const playoffStart = Number(set.playoff_week_start || 15);
+  const rounds = Math.max(1, Math.ceil(Math.log2(Math.max(2, Number(set.playoff_teams || 6)))));
+  const lastWeek = Math.min(18, playoffStart - 1 + rounds + (Number(set.playoff_round_type || 0) === 1 ? 1 : 0));
   const weeks = Array.from({ length: lastWeek }, (_, i) => i + 1);
   const matchups = await Promise.all(weeks.map((w) => sleeper("/league/" + LEAGUE + "/matchups/" + w)));
+  const [winners, losers, schedule] = await Promise.all([
+    sleeper("/league/" + LEAGUE + "/winners_bracket").catch(() => []),
+    sleeper("/league/" + LEAGUE + "/losers_bracket").catch(() => []),
+    get("https://api.sleeper.app/schedule/nfl/regular/" + league.season).then((r) => r.json()).catch(() => s.schedule || [])]);
+  // This week's Sleeper projections and injury news, so lineup advice is current.
+  const week = Number(state.week || 0);
+  const lineupWeek = String(state.season) === String(league.season) && ["regular", "post"].includes(state.season_type)
+    && week >= 1 && week <= lastWeek ? week : null;
+  if (lineupWeek && raw.sleeper_week_proj) {
+    status("Getting this week's projections…");
+    const scoring = new Set(Object.keys(league.scoring_settings || {}));
+    const qs = "?season_type=regular" + ["QB", "RB", "WR", "TE", "K", "DEF"].map((p) => "&position[]=" + p).join("");
+    try {
+      const rows = await get("https://api.sleeper.app/projections/nfl/" + league.season + "/" + lineupWeek + qs).then((r) => r.json());
+      raw.sleeper_week_proj = rows.filter((r) => r.player_id).map((r) => ({ player_id: r.player_id, team: r.team, opponent: r.opponent,
+        stats: Object.fromEntries(Object.entries(r.stats || {}).filter(([k]) => scoring.has(k))) }));
+    } catch (e) { /* keep the morning's projections */ }
+  }
   // Trades made since the morning build, so the 1st-round price counts them.
   const leg = Number(state.leg || state.week || 0);
   const legs = [leg - 1, leg, leg + 1].filter((w) => w >= 0);
@@ -44,17 +66,30 @@ window.FullRefresh = async function (status) {
   raw.morning_fetched_at = raw.fetched_at;
   raw.fetched_at = fetchedAt.toISOString();
   raw.sleeper = { ...s, league, state, rosters, users, traded_picks: tradedPicks,
-                  matchups: Object.fromEntries(weeks.map((w, i) => [w, matchups[i]])) };
-  // Players picked up since the morning that the trimmed player list left out.
+                  matchups: Object.fromEntries(weeks.map((w, i) => [w, matchups[i]])),
+                  brackets: { winners, losers }, schedule };
+  // Players picked up since the morning that the trimmed player list left out,
+  // and, during the season, fresh injury reports for every rostered player.
   const missing = rosters.flatMap((r) => r.players || []).filter((pid) => !s.players[pid]);
-  if (missing.length) {
-    status("Looking up " + missing.length + " new player" + (missing.length === 1 ? "" : "s") + "…");
-    const all = await sleeper("/players/nfl");
-    missing.forEach((pid) => {
-      const p = all[pid];
-      if (p) s.players[pid] = Object.fromEntries(["full_name", "first_name", "last_name", "position", "team", "age",
-        "injury_status", "years_exp"].filter((k) => p[k] != null).map((k) => [k, p[k]]));
-    });
+  if (missing.length || lineupWeek) {
+    status(missing.length ? "Looking up " + missing.length + " new player" + (missing.length === 1 ? "" : "s") + "…"
+      : "Checking injury reports…");
+    const fields = ["full_name", "first_name", "last_name", "position", "team", "age", "injury_status", "years_exp",
+      "injury_body_part"];
+    try {
+      const all = await sleeper("/players/nfl");
+      missing.forEach((pid) => {
+        const p = all[pid];
+        if (p) s.players[pid] = Object.fromEntries(fields.filter((k) => p[k] != null).map((k) => [k, p[k]]));
+      });
+      if (lineupWeek) rosters.flatMap((r) => r.players || []).forEach((pid) => {
+        const p = all[pid], mine = s.players[pid];
+        if (!p || !mine) return;
+        ["injury_status", "injury_body_part", "team"].forEach((k) => { if (p[k] != null) mine[k] = p[k]; else delete mine[k]; });
+      });
+    } catch (e) {
+      if (missing.length) throw e;
+    }
   }
 
   status("Starting the analysis engine…");

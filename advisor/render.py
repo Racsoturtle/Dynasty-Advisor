@@ -89,7 +89,8 @@ def write_site(report, out_dir):
     def player(pid):
         p = db.get(pid) or {}
         return {"name": p.get("full_name") or pid or "Empty", "pos": p.get("position") or "",
-                "team": p.get("team") or "FA", "injury": p.get("injury_status")}
+                "team": p.get("team") or "FA", "injury": p.get("injury_status"),
+                "injury_part": p.get("injury_body_part")}
 
     fetched_ms = round(report["fetched_at"].timestamp() * 1000)
     morning = report.get("morning_fetched_at")

@@ -12,8 +12,9 @@ the site are public, so every page and data file can still be fetched directly. 
 password signs it out on every device, and a profile's optional `notice` (Jawsh's: "Your free trial has
 ended.") shows on the sign-in page when it is picked.
 
-Pages: Home (contend, hold or retool call; record and luck; roster values; picks), Lineup (best
-lineup by consensus projection, changes, close calls, injuries and byes), Trades (offers to send:
+Pages: Home (contend, hold or retool call; record and luck; roster values; picks), Lineup (every week
+through the playoffs: this week's opponent and your chance to win, best lineup by consensus projection,
+changes, close calls, injuries, byes, game days, and how many points each opponent allows to that position), Trades (offers to send:
 at least 3% in your favor by consensus value but no more than 10% at league prices, better for the
 partner's starting lineup, and fitting the call; offers that turn spare 2nds and 3rds into one better asset; offers that add up to 4 of those picks to one of your players for a better RB, WR or TE, strictly on value; plus what this league pays for 1sts), Trade checker (grade any offer in the browser and get a counter), Trade log (every suggested offer,
 re-valued daily, saved on the `data` branch). "They said no" on an offer hides it in that browser and
