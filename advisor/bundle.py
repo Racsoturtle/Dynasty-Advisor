@@ -17,7 +17,8 @@ from . import config, history, values
 
 PKG = Path(__file__).parent
 SKILL_POS = ("QB", "RB", "WR", "TE", "K", "DEF")
-PLAYER_FIELDS = ("full_name", "first_name", "last_name", "position", "team", "age", "injury_status", "years_exp")
+PLAYER_FIELDS = ("full_name", "first_name", "last_name", "position", "team", "age", "injury_status", "years_exp",
+                 "injury_body_part")
 
 
 def write(raw, report, out_dir):
@@ -75,6 +76,7 @@ def slim(raw, report):
         "sleeper_week_proj": proj_rows(raw.get("sleeper_week_proj")) if raw.get("sleeper_week_proj") is not None else None,
         "sleeper_season_proj": proj_rows(raw.get("sleeper_season_proj")) if raw.get("sleeper_season_proj") is not None else None,
         "fp_week": fp,
+        "defense_allowed": raw.get("defense_allowed"),
         "league_trades": [t for t in raw.get("league_trades") or [] if history.has_first(t)],
         "trade_prices": raw.get("trade_prices") or {},
         "trade_log": report.get("trade_log"),

@@ -12,8 +12,9 @@ the site are public, so every page and data file can still be fetched directly. 
 password signs it out on every device, and a profile's optional `notice` (Jawsh's: "Your free trial has
 ended.") shows on the sign-in page when it is picked.
 
-Pages: Home (contend, hold or retool call; record and luck; roster values; picks), Lineup (best
-lineup by consensus projection, changes, close calls, injuries and byes), Trades (one list of the 10
+Pages: Home (contend, hold or retool call; record and luck; roster values; picks), Lineup (every week
+through the playoffs: this week's opponent and your chance to win, best lineup by consensus projection,
+changes, close calls, injuries, byes, game days, and how many points each opponent allows to that position), Trades (one list of the 10
 best-value offers to send, ranked by the value you gain, from three searches: players and picks for
 players that improve the partner's starting lineup and fit the call; spare 2nds and 3rds turned into one
 better asset; and up to 4 of those picks added to one of your players for a better RB, WR or TE. Every

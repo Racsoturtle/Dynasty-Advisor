@@ -16,6 +16,8 @@ class League:
     traded_picks: list
     state: dict
     matchups: dict = field(default_factory=dict)  # week -> list of matchup rows
+    brackets: dict = field(default_factory=dict)  # "winners" / "losers" -> Sleeper bracket rows
+    schedule: list = field(default_factory=list)  # NFL games this season: week, date, home, away, status
 
 
 def fetch(league_id):
@@ -30,9 +32,18 @@ def fetch(league_id):
         state=state,
     )
     # Future weeks come back with a matchup_id and zero points, which gives
-    # the rest of the regular-season schedule.
-    for week in range(1, last_regular_week(league) + 1):
+    # the rest of the schedule. Playoff weeks pair teams once the bracket is set.
+    for week in range(1, last_playoff_week(league) + 1):
         data.matchups[week] = http.get_json(f"{BASE}/league/{league_id}/matchups/{week}")
+    for side in ("winners", "losers"):
+        try:
+            data.brackets[side] = http.get_json(f"{BASE}/league/{league_id}/{side}_bracket") or []
+        except Exception:
+            data.brackets[side] = []
+    try:
+        data.schedule = http.get_json(f"https://api.sleeper.app/schedule/nfl/regular/{league.get('season')}") or []
+    except Exception:
+        data.schedule = []
     return data
 
 
@@ -42,6 +53,25 @@ def fetch_players():
 
 def last_regular_week(league):
     return int((league.get("settings") or {}).get("playoff_week_start") or 15) - 1
+
+
+def last_playoff_week(league):
+    """The last week of this league's playoffs: one week per round, and two
+    for the final when the league plays a two-week championship."""
+    settings = league.get("settings") or {}
+    teams = max(2, int(settings.get("playoff_teams") or 6))
+    rounds = (teams - 1).bit_length()
+    extra = 1 if int(settings.get("playoff_round_type") or 0) == 1 else 0
+    return min(18, last_regular_week(league) + rounds + extra)
+
+
+def lineup_week(league, state):
+    """The week to set a lineup for: any week of this league's season,
+    playoffs included, or None when the league has no games this week."""
+    if str(state.get("season")) != str(league.get("season")) or state.get("season_type") not in ("regular", "post"):
+        return None
+    week = int(state.get("week") or 0)
+    return week if 1 <= week <= last_playoff_week(league) else None
 
 
 def current_week(league, state):
